@@ -1,0 +1,18 @@
+# Plantilla sanitizada de config.ini
+# Sustituir cada <VALUE> por el valor correspondiente. Nunca versionar valores reales.
+
+[Servidor]
+ip_servidor=<VALUE>
+puerto=<VALUE>
+https=<VALUE>
+
+[IpLicenciaBackend]
+ip=<VALUE>
+puerto=<VALUE>
+https=<VALUE>
+
+[Cliente]
+modo=<VALUE>
+
+[Auth]
+mode=<VALUE>

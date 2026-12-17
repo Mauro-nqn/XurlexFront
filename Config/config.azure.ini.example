@@ -1,0 +1,15 @@
+# Plantilla sanitizada de config.azure.ini
+# Sustituir cada <VALUE> por el valor correspondiente. Nunca versionar valores reales.
+
+[Servidor]
+url=<VALUE>
+ip_servidor=<VALUE>
+
+[IpLicenciaBackend]
+ip=<VALUE>
+
+[Cliente]
+modo=<VALUE>
+
+[Auth]
+mode=<VALUE>

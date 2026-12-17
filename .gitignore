@@ -480,3 +480,14 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+# Xurlex: private configuration (see *.example templates)
+Config/*.ini
+!Config/*.ini.example
+appsettings.json
+appsettings.Development.json
+!appsettings.example.json
+Properties/launchSettings.json
+# Xurlex: local backup artifacts (do not re-add)
+* -BACKUP*
+wwwroot/css/bootstrap_backup/
+wwwroot/editor/editor_backup.js
