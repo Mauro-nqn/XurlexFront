@@ -1,0 +1,299 @@
+@using Xurlex.HybridUI.Workspace
+@inject WorkspaceWindowService Workspace
+@namespace Xurlex.HybridUI.Workspace
+@using IurixBlazor.Services.Http
+@using IurixBlazor.Services
+@using System.Security.Cryptography
+@using System.Text
+@implements IDisposable
+@inject IServiceProvider Services
+@inject DextraV2Client DextraClient
+@using Xurlex.HybridUI.Components.DextraV2
+@inject IApiRequestSender Sender
+@inject IJSRuntime JS
+
+<section class="border-top mt-3 pt-3">
+    <h3 class="h6">Credenciales Dextra</h3>
+    <div role="status">
+        @if (Message is not null) { <p class="small @FeedbackClass">@Message</p> }
+    </div>
+    @if (Rows.Length == 0 && !Busy) { <p class="small">Sin credenciales propias configuradas.</p> }
+    @foreach (var row in Rows)
+    {
+        <div class="border rounded p-2 mb-2" @key="row.Id">
+            <div class="fw-semibold">@row.UsuarioDextra @(row.IsDefault ? "· Predeterminada" : "")</div>
+            <div class="small text-break">@row.Host · @(row.HasPassword ? "Contraseña configurada" : "Sin contraseña")</div>
+            <div class="small">Contraseña · última verificación: @(row.LastVerifyOk switch { true => "Verificada", false => "Rechazada", _ => "Sin verificación concluyente" }) @row.LastVerifiedAt?.ToLocalTime().ToString("g")</div>
+            @if (VerifiedCredentials.Contains(row.Id))
+            {
+                <div class="small text-success">Sesión Dextra V2 verificada</div>
+            }
+            <div class="d-flex flex-wrap gap-2 mt-2 align-items-center">
+                @if (CanVerify)
+                {
+                    @if (CanTestPassword)
+                    {
+                        <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(Busy || !row.HasPassword)"
+                                @onclick="() => TestPasswordAsync(row.Id, row.UsuarioDextra)">Probar credenciales</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Busy"
+                                @onclick="() => VerifyAsync(row.Id)">Verificar credenciales (histórico)</button>
+                    }
+                    <DextraV2Action UserId="Id" CredentialId="row.Id" HttpVerification="true" />
+                }
+                @if (Editing)
+                {
+                    <button type="button" class="btn btn-sm btn-outline-primary" disabled="@Busy" @onclick="() => Begin(row)">Editar credencial</button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" disabled="@Busy" @onclick="() => DeleteAsync(row.Id)">Eliminar credencial</button>
+                }
+            </div>
+        </div>
+    }
+    @if (Editing)
+    {
+        @if (Draft is null)
+        {
+            <button class="btn btn-sm btn-outline-primary" type="button" disabled="@Busy" @onclick="() => Begin(null)">Agregar credencial</button>
+        }
+        else
+        {
+            <form class="row g-2" @onsubmit="SaveAsync" @onsubmit:preventDefault>
+                <label class="col-md-6">Host<input type="url" required class="form-control form-control-sm" @bind="Draft.Host" /></label>
+                <label class="col-md-6">Usuario judicial<input required class="form-control form-control-sm" @bind="Draft.UsuarioDextra" @bind:event="oninput" @bind:after="ResetDraftFeedback" disabled="@Busy" /></label>
+                <label class="col-md-6">@(Draft.Id == 0 ? "Contraseña judicial" : "Nueva contraseña judicial (opcional)")<input type="password" autocomplete="new-password" required="@(Draft.Id == 0)" class="form-control form-control-sm" @bind="Draft.Password" @bind:event="oninput" @bind:after="ResetDraftFeedback" disabled="@Busy" /></label>
+                <label class="col-md-6 align-self-end"><input type="checkbox" @bind="Draft.IsDefault" /> Predeterminada</label>
+                @if (DraftVerified)
+                {
+                    <div class="col-12 small text-success">Credenciales del formulario verificadas</div>
+                }
+                <div class="d-flex gap-2">
+                    <button class="btn btn-sm btn-primary" disabled="@Busy">Guardar credencial</button>
+                    @if (CanTestPassword)
+                    {
+                        <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Busy"
+                                @onclick="TestDraftPasswordAsync">Probar credenciales</button>
+                    }
+                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick="() => Draft = null">Cancelar credencial</button>
+                </div>
+            </form>
+        }
+    }
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceWindowState? OrigenAviso { get; set; }
+    [Parameter] public int Id { get; set; }
+    [Parameter] public bool Editing { get; set; }
+    [Parameter] public Func<Task>? Changed { get; set; }
+    private record Credential(int Id, string Host, string UsuarioDextra, bool IsDefault,
+        DateTimeOffset? LastVerifiedAt, bool? LastVerifyOk, bool HasPassword);
+    private record Verification(bool Ok, string Note, bool Conclusive);
+    private sealed class CredentialDraft
+    {
+        public int Id { get; init; }
+        public string Host { get; set; } = "https://consultadextra.jusnqn.gob.ar/";
+        public string UsuarioDextra { get; set; } = "";
+        public string Password { get; set; } = "";
+        public bool IsDefault { get; set; }
+    }
+
+    private Credential[] Rows = [];
+    private CredentialDraft? Draft;
+    private string? Message;
+    private bool? TestSucceeded;
+    private string FeedbackClass => TestSucceeded switch { true => "text-success", false => "text-danger", _ => "" };
+    private readonly HashSet<int> VerifiedCredentials = [];
+    private bool DraftVerified;
+    private bool Busy;
+    public bool HayBorrador => Draft is not null;
+    public bool Ocupado => Busy;
+    private string Path => $"api/dextraCreds/{Id}/dextra";
+    private UsuariosV2Api Api => new(Sender);
+
+    [CascadingParameter] private Task<AuthenticationState>? Authentication { get; set; }
+    private bool CanVerify;
+    private bool CanTestPassword;
+    private CancellationTokenSource? PasswordTest;
+    private IDextraV2InteractiveBrowser? Browser => Services.GetService(typeof(IDextraV2InteractiveBrowser)) as IDextraV2InteractiveBrowser;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Authentication is not null)
+        {
+            var user = (await Authentication).User;
+            CanVerify = user.HasClaim("Permiso", "Usuarios.Editar") ||
+                user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value == Id.ToString();
+        }
+        await ExecuteAsync(async () =>
+        {
+            await LoadAsync();
+            CanTestPassword = CanVerify && Browser is not null && (await DextraClient.GetStatusAsync())?.Enabled == true;
+        });
+    }
+    protected override void OnParametersSet()
+    {
+        if (!Editing) Draft = null;
+    }
+    private async Task LoadAsync() => Rows = await Api.ReadAsync<Credential[]>(Path);
+    private void Begin(Credential? credential)
+    {
+        DraftVerified = false;
+        Draft = credential is null ? new() : new()
+        {
+            Id = credential.Id, Host = credential.Host, UsuarioDextra = credential.UsuarioDextra, IsDefault = credential.IsDefault
+        };
+    }
+
+    private void ResetDraftFeedback()
+    {
+        DraftVerified = false;
+        if (TestSucceeded is null) return;
+        TestSucceeded = null;
+        Message = null;
+    }
+
+    private Task SaveAsync() => ExecuteAsync(async () =>
+    {
+        if (Draft is not { } draft) return;
+        await Api.WriteAsync(draft.Id == 0 ? HttpMethod.Post : HttpMethod.Patch, draft.Id == 0 ? Path : $"{Path}/{draft.Id}",
+            new { draft.Host, draft.UsuarioDextra, PasswordPlain = draft.Password, draft.IsDefault });
+        if (DraftVerified && draft.Id > 0) VerifiedCredentials.Add(draft.Id);
+        else if (!string.IsNullOrEmpty(draft.Password) ||
+            Rows.Any(row => row.Id == draft.Id && !StringComparer.OrdinalIgnoreCase.Equals(row.UsuarioDextra.Trim(), draft.UsuarioDextra.Trim())))
+            VerifiedCredentials.Remove(draft.Id);
+        Draft = null;
+        DraftVerified = false;
+        await LoadAsync();
+        if (Changed is not null) await Changed();
+        Message = "Credencial guardada.";
+    });
+
+    private async Task DeleteAsync(int credentialId)
+    {
+        if (!await Workspace.ConfirmAsync("Confirmar eliminación", "¿Eliminar la credencial judicial?", "Confirmar", origin: OrigenAviso, destructive: true)) return;
+        await ExecuteAsync(async () =>
+        {
+            await Api.WriteAsync(HttpMethod.Delete, $"{Path}/{credentialId}");
+            VerifiedCredentials.Remove(credentialId);
+            Draft = null;
+            await LoadAsync();
+            if (Changed is not null) await Changed();
+        });
+    }
+
+    private Task TestDraftPasswordAsync() => Draft is { } draft
+        ? TestPasswordAsync(draft.Id, draft.UsuarioDextra, draft) : Task.CompletedTask;
+
+    private Task TestPasswordAsync(int credentialId, string username, CredentialDraft? draft = null) => ExecuteAsync(async () =>
+    {
+        if (Browser is not { } browser) return;
+        using var operation = new CancellationTokenSource();
+        PasswordTest = operation;
+        var password = draft?.Password;
+        username = username.Trim();
+        var verifyNewCredentials = !string.IsNullOrEmpty(password) ||
+            (draft is not null && !Rows.Any(row => row.Id == credentialId &&
+                StringComparer.OrdinalIgnoreCase.Equals(row.UsuarioDextra.Trim(), username)));
+        string? credentialVersion = null;
+        bool? verificationResult = null;
+        var userId = Id;
+        try
+        {
+            if (draft is not null) DraftVerified = false;
+            Message = "Estamos iniciando la sesión judicial, espere por favor…";
+            await InvokeAsync(StateHasChanged);
+            if (string.IsNullOrWhiteSpace(username))
+                throw new DextraV2PortalException("credencial", "Ingresá el usuario judicial para probar la credencial.");
+            if (credentialId == 0 && string.IsNullOrEmpty(password))
+                throw new DextraV2PortalException("credencial", "Ingresá la contraseña judicial para probarla.");
+            if (verifyNewCredentials) VerifiedCredentials.Remove(credentialId);
+            else if (credentialId > 0)
+            {
+                var saved = await DextraClient.VerifyAsync(userId, credentialId, operation.Token);
+                var identityDigest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(username.ToUpperInvariant())));
+                if (saved?.IdentityDigest != identityDigest || saved.CredentialVersion is not { } version)
+                    throw new DextraV2PortalException("credencial", "La credencial guardada cambió o está incompleta. Volvé a abrir la ficha.");
+                credentialVersion = version;
+            }
+
+            await browser.VerifyPasswordAsync(credentialId, username, GetCredentialsAsync, verifyNewCredentials, operation.Token);
+
+            if (draft is not null) DraftVerified = true;
+            if (!verifyNewCredentials) VerifiedCredentials.Add(credentialId);
+            verificationResult = true;
+            TestSucceeded = true;
+            Message = "Credenciales de Dextra verificadas correctamente";
+
+            async Task<DextraV2LoginCredentials> GetCredentialsAsync(CancellationToken ct)
+            {
+                if (!string.IsNullOrEmpty(password)) return new(username, password);
+                var stored = await DextraClient.GetLoginCredentialsAsync(credentialId, ct);
+                return verifyNewCredentials ? new(username, stored.Password) : stored;
+            }
+        }
+        catch (Exception error) when (DextraV2Error.EsEsperado(error))
+        {
+            VerifiedCredentials.Remove(credentialId);
+            if (error is DextraV2PortalException { Code: "credenciales" }) verificationResult = false;
+            TestSucceeded = false;
+            Message = error is TimeoutException
+                ? "Se agotó el tiempo para comprobar las credenciales de Dextra."
+                : DextraV2Error.Clasificar(error, operation.Token).Mensaje;
+        }
+        finally { PasswordTest = null; }
+
+        if (credentialVersion is not null && verificationResult is { } ok)
+        {
+            try
+            {
+                await DextraClient.SaveAssistedVerificationAsync(userId, credentialId, credentialVersion, ok);
+            }
+            catch (Exception error) when (UsuariosV2Api.EsErrorDeCarga(error))
+            {
+                TestSucceeded = false;
+                Message += error is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Conflict }
+                    ? ". La credencial o su historial cambió durante la prueba."
+                    : ". No se pudo guardar el resultado en el historial.";
+                return;
+            }
+
+            if (!operation.IsCancellationRequested)
+            {
+                try { await LoadAsync(); }
+                catch (Exception error) when (UsuariosV2Api.EsErrorDeCarga(error))
+                {
+                    TestSucceeded = false;
+                    Message += ". El historial se guardó, pero no se pudo recargar.";
+                }
+            }
+        }
+    });
+
+    public void Dispose() => PasswordTest?.Cancel();
+
+    private Task VerifyAsync(int credentialId) => ExecuteAsync(async () =>
+    {
+        using var response = await Sender.SendAsync(HttpMethod.Post, $"{Path}/{credentialId}/verify");
+        response.EnsureSuccessStatusCode();
+        var result = await System.Net.Http.Json.HttpContentJsonExtensions.ReadFromJsonAsync<Verification>(response.Content);
+        Message = result?.Note ?? "La verificación no devolvió un resultado.";
+        await LoadAsync();
+    });
+
+    private async Task ExecuteAsync(Func<Task> action)
+    {
+        if (Busy) return;
+        Busy = true;
+        Message = null;
+        TestSucceeded = null;
+        try { await action(); }
+        catch (Exception ex) when (UsuariosV2Api.EsErrorDeCarga(ex)) { Message = (ex as HttpRequestException)?.StatusCode == System.Net.HttpStatusCode.Forbidden ? "No tenés permiso para esta operación." : "No se pudo completar la operación Dextra."; }
+        finally
+        {
+            Busy = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+}

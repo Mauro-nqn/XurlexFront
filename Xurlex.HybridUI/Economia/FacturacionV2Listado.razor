@@ -1,0 +1,300 @@
+@namespace Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Workspace
+@using Xurlex.HybridUI.Presupuestos
+@using IurixBlazor.Services.Http
+@using System.Net.Http.Json
+@inject WorkspaceWindowService Workspace
+@inject IJSRuntime JS
+@inject IApiRequestSender Sender
+@inject Microsoft.Extensions.Logging.ILogger<FacturacionV2Listado> Logger
+@using Microsoft.Extensions.Logging
+@implements IDisposable
+
+<section class="p-3 d-flex flex-column gap-2 h-100">
+    <header class="d-flex justify-content-between border-bottom pb-2">
+        <h2 class="h5">Facturación</h2>
+        <PermisoView Permiso="Facturas.Crear"><PermisoView Permiso="CuentasCorrientes.Ver">
+            <button class="btn btn-sm btn-primary" @onclick="() => FacturacionV2Route.Nueva(Workspace)">Nuevo comprobante</button>
+        </PermisoView></PermisoView>
+    </header>
+    <nav class="nav nav-tabs" aria-label="Secciones de Facturación">
+        <button class="nav-link @(Pestana == 0 ? "active" : "")" @onclick="() => Pestana = 0">Comprobantes</button>
+        <button class="nav-link @(Pestana == 2 ? "active" : "")" @onclick="() => Pestana = 2">Verificación ARCA</button>
+        <button class="nav-link" @onclick="() => Pestana = 3">Informes fiscales</button>
+    </nav>
+    @if (Pestana == 2) { <VerificacionArca /> }
+    else if (Pestana == 3) { <ArchivoFiscal Informe="true" /> }
+    else
+    {
+    <form class="documento-filtros" @onsubmit="BuscarAsync" @onsubmit:preventDefault>
+        <label class="campo-buscar">Buscar <input class="form-control form-control-sm" placeholder="Número, cliente o documento" maxlength="100" @bind="Buscar" /></label>
+        <label>Emisor <select class="form-select form-select-sm" @bind="Emisor"><option value="">Todos</option>
+                @foreach (var emisor in Opciones?.Emisores ?? []) { <option value="@emisor.Id">@emisor.Nombre</option> }
+            </select></label>
+        <label>Tipo <select class="form-select form-select-sm" @bind="Tipo"><option value="">Todos</option>
+                @foreach (var tipo in Opciones?.Tipos.DistinctBy(t => t.Codigo) ?? []) { <option value="@tipo.Codigo">@tipo.Nombre</option> }
+            </select></label>
+        <label>PV <input class="form-control form-control-sm" type="number" min="0" max="99999" @bind="Punto" /></label>
+        <label>Desde <input class="form-control form-control-sm" type="date" @bind="Desde" /></label>
+        <label>Hasta <input class="form-control form-control-sm" type="date" @bind="Hasta" /></label>
+        <label>Ambiente <select class="form-select form-select-sm" @bind="AmbienteFiltro">
+                <option value="">Todos</option><option value="Interno">Interno</option>
+                <option value="Homologacion">Homologación</option><option value="Produccion">Producción</option><option value="Historico">Histórico</option>
+            </select></label>
+        <label>Clase <select class="form-select form-select-sm" @bind="Letra"><option value="">Todas</option><option>A</option><option>B</option><option>C</option></select></label>
+        <label>Oper. <select class="form-select form-select-sm" @bind="OperacionFiltro"><option value="">Todas</option><option>FC</option><option>NC</option><option>ND</option></select></label>
+        <label>Origen <select class="form-select form-select-sm" @bind="Origen">
+                <option value="">Todos</option><option value="Propio">Propio</option><option value="Intento">Homologación</option><option value="Recuperado">ARCA</option>
+            </select></label>
+        <button class="btn btn-sm btn-outline-primary" type="submit" disabled="@Ocupado">Buscar</button>
+        <button class="btn btn-sm btn-outline-secondary" type="button" disabled="@Ocupado" @onclick="LimpiarFiltros">Limpiar</button>
+    </form>
+    @if (Error is not null) { <p class="alert alert-warning" role="alert">@Error</p> }
+    <div class="overflow-auto flex-grow-1">
+        <table class="table table-sm align-middle">
+            <thead class="table-light"><tr><th>Número</th><th>Fecha</th><th>Emisor</th><th>Cliente</th><th>Tipo</th><th>Venta</th><th class="text-end">Importe</th><th>Estado / origen</th><th>CAE / Vencimiento</th><th>Acciones</th></tr></thead>
+            <tbody>
+            @foreach (var f in Datos.Items)
+            {
+                <tr @key="f.Clave" class="@(SeleccionId == f.Clave ? "table-active" : "")"
+                    @onclick="() => SeleccionId = f.Clave" @ondblclick="() => VerAsync(f)">
+                    <th scope="row"><button type="button" class="btn btn-sm btn-link p-0" aria-pressed="@(SeleccionId == f.Clave ? "true" : "false")" @onclick="() => SeleccionId = f.Clave">@f.Rotulo</button></th>
+                    <td>@(f.Fecha.Year == 1900 ? "\u2014" : f.Fecha.ToString("dd/MM/yyyy"))</td>
+                    <td>@f.Emisor</td><td>@f.Cliente</td>
+                    <td>@EtiquetaTipo(f.Descripcion, f.Letra)</td>
+                    <td>@(f.Forma == 2 ? "Cuenta corriente" : f.Forma == 1 ? "Contado" : "\u2014")</td>
+                    <td class="text-end text-nowrap">@PresupuestosV2Api.Importe(f.Total) @MonedaVisible(f.Moneda)</td>
+                    <td>@f.Estado <small class="d-block text-secondary">@AmbienteVisible(f.Ambiente)</small></td>
+                    <td>@f.Cae</td>
+                    <td class="acciones-celda" @onclick:stopPropagation @ondblclick:stopPropagation @onpointerdown:stopPropagation @onfocusin:stopPropagation>
+                        <div class="acciones-fila">
+                            <button type="button" class="btn btn-sm btn-outline-primary" title="Ver" aria-label="Ver comprobante @f.Rotulo"
+                                    @onclick="() => VerAsync(f)"><i class="bi bi-card-text" aria-hidden="true"></i></button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" title="Ver PDF" aria-label="Ver PDF de @f.Rotulo"
+                                    disabled="@(Ocupado || !f.TienePdf)" @onclick="() => VerPdfAsync(f)"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i></button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" title="Más acciones" aria-label="Más acciones de @f.Rotulo"
+                                    aria-expanded="@(MenuId == f.Clave ? "true" : "false")" @onclick="() => MenuId = MenuId == f.Clave ? null : f.Clave"><i class="bi bi-three-dots" aria-hidden="true"></i></button>
+                        </div>
+                    </td>
+                </tr>
+                @if (MenuId == f.Clave)
+                {
+                    <tr class="acciones-detalle">
+                        <td colspan="10">
+                            <div class="acciones-fila" role="group" aria-label="Acciones adicionales de @f.Rotulo">
+                                @if (f.TienePdf)
+                                { <button class="btn btn-sm btn-outline-secondary" type="button" @onclick="() => VerPdfAsync(f,true)">Descargar PDF</button> }
+                                @if (f.Origen == "Propio")
+                                {
+                                    <PermisoView Permiso="Facturas.Crear"><PermisoView Permiso="Personas.Ver"><PermisoView Permiso="CuentasCorrientes.Ver">
+                                        @if (f.PuedePrepararNota)
+                                        { <button class="btn btn-sm btn-outline-secondary" type="button" @onclick='() => Nota(f,"duplicar")'>Duplicar comprobante</button> }
+                                        @if (f.PuedePrepararNota && !f.ConPresupuesto)
+                                        {
+                                            <PermisoView Permiso="Facturas.Editar">
+                                                <button class="btn btn-sm btn-outline-danger" type="button" @onclick='() => Nota(f,"anular")'>Anular</button>
+                                            </PermisoView>
+                                        }
+                                    </PermisoView></PermisoView></PermisoView>
+                                }
+                                @if (f.PuedeEmitirNota)
+                                {
+                                    <PermisoView Permiso="Facturas.Crear"><PermisoView Permiso="Personas.Ver"><PermisoView Permiso="CuentasCorrientes.Ver">
+                                        <button class="btn btn-sm btn-outline-secondary" type="button" @onclick='() => Nota(f,"Nota de crédito")'>Emitir NC</button>
+                                        <button class="btn btn-sm btn-outline-secondary" type="button" @onclick='() => Nota(f,"Nota de débito")'>Emitir ND</button>
+                                    </PermisoView></PermisoView></PermisoView>
+                                }
+                                @if (f.Ambiente is "Homologacion" or "Produccion" && f.Punto > 0)
+                                {
+                                    <PermisoView Permiso="Roles.Editar">
+                                        <button class="btn btn-sm btn-outline-secondary" type="button" @onclick='() => VerificacionArca.AbrirArchivo(Workspace,f.Ambiente,f.CuitEmisor,f.Punto,f.Codigo,f.Numero)'>Verificación ARCA</button>
+                                    </PermisoView>
+                                }
+                            </div>
+                        </td>
+                    </tr>
+                }
+            }
+            </tbody>
+        </table>
+    </div>
+    <footer class="d-flex gap-2 align-items-center">
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Pagina <= 1)" @onclick="() => CargarAsync(Pagina - 1)">Anterior</button>
+        <span>@Datos.Total registros &middot; Página @Pagina</span>
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Pagina * 25 >= Datos.Total)" @onclick="() => CargarAsync(Pagina + 1)">Siguiente</button>
+    </footer>
+
+    }
+</section>
+
+@code {
+    private string? Menu;
+    private readonly CancellationTokenSource Vida = new();
+    private PaginaComprobantesUnificados Datos = new(0, []);
+    private string Buscar = "", Filtro = "";
+        private sealed record OpcionesFiltro(EmisorFactura[] Emisores, PuntoFacturacion[] Puntos, TipoFiltro[] Tipos);
+    private sealed record TipoFiltro(int Codigo, string Nombre);
+    private OpcionesFiltro? Opciones;
+    private int? Emisor, Tipo, Punto;
+    private DateOnly? Desde, Hasta;
+    private string Origen = "", AmbienteFiltro = "", Letra = "", OperacionFiltro = "", Filtros = "";
+    private string? Error;
+    private int Pagina = 1, Pestana;
+    private bool Ocupado;
+    private string? SeleccionId;
+    private string? MenuId;
+
+    private static string EtiquetaTipo(string tipo, string letra)
+    {
+        if (string.IsNullOrWhiteSpace(tipo))
+            return string.IsNullOrWhiteSpace(letra) ? "" : $"Factura {letra.ToUpper()}";
+        var t = tipo.Trim();
+        var l = (letra ?? "").ToUpper();
+        if (string.IsNullOrWhiteSpace(l))
+            return t;
+        var baseTipo = t;
+        var sufijo = " " + l;
+        while (baseTipo.EndsWith(sufijo, StringComparison.OrdinalIgnoreCase))
+            baseTipo = baseTipo.Substring(0, baseTipo.Length - sufijo.Length).Trim();
+        if (baseTipo.Equals(l, StringComparison.OrdinalIgnoreCase))
+            return "Factura " + l;
+        if (baseTipo.Equals("FACTURA", StringComparison.OrdinalIgnoreCase))
+            return "Factura " + l;
+        if (baseTipo.Equals("NOTA DE CREDITO", StringComparison.OrdinalIgnoreCase))
+            return "Nota de crédito " + l;
+        if (baseTipo.Equals("NOTA DE DEBITO", StringComparison.OrdinalIgnoreCase))
+            return "Nota de débito " + l;
+        if (baseTipo.Contains("Factura", StringComparison.OrdinalIgnoreCase))
+            return $"{baseTipo} {l}";
+        if (baseTipo.Contains("CREDITO", StringComparison.OrdinalIgnoreCase))
+            return $"{baseTipo.Replace("CREDITO", "crédito", StringComparison.OrdinalIgnoreCase)} {l}";
+        if (baseTipo.Contains("DEBITO", StringComparison.OrdinalIgnoreCase))
+            return $"{baseTipo.Replace("DEBITO", "débito", StringComparison.OrdinalIgnoreCase)} {l}";
+        return baseTipo;
+    }
+    private static string MonedaVisible(string moneda) => moneda switch
+    {
+        "ARS" => "",
+        "PES" => "",
+        "USD" => " USD",
+        "BRL" => " BRL",
+        _ => string.IsNullOrWhiteSpace(moneda) ? "" : $" {moneda}"
+    };
+    private void LimpiarFiltros()
+    {
+        Buscar = ""; Emisor = null; Tipo = null; Punto = null;
+        Desde = null; Hasta = null; Origen = ""; AmbienteFiltro = ""; Letra = ""; OperacionFiltro = "";
+        _ = CargarAsync(1);
+    }
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    protected override async Task OnInitializedAsync()
+    {
+        Logger.LogInformation("[FACTURACION-V2] Listado OnInitializedAsync ventana={Ventana} transporte={Transporte}",
+            Ventana?.Id, Sender.GetType().Name);
+        Workspace.EconomiaModificada += ActualizarEconomia;
+        Workspace.HomologacionModificada += ActualizarEconomia;
+        await CargarAsync(1);
+        try
+        {
+            using var r = await Sender.SendAsync(HttpMethod.Get, "api/facturacion-v2/verificacion/opciones", cancellationToken: Vida.Token);
+            if (r.IsSuccessStatusCode) Opciones = await r.Content.ReadFromJsonAsync<OpcionesFiltro>(cancellationToken: Vida.Token);
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (HttpRequestException) { Error ??= "No se pudieron cargar los filtros."; }
+    }
+    private Task BuscarAsync()
+    {
+        Filtro = Buscar;
+        Filtros = $"&emisor={Emisor}&codigo={Tipo}&tipo={OperacionFiltro}&letra={Letra}&ambiente={AmbienteFiltro}&punto={Punto}&desde={Desde:yyyy-MM-dd}&hasta={Hasta:yyyy-MM-dd}&origen={Origen}";
+        return CargarAsync(1);
+    }
+    private static string AmbienteVisible(string a) => a switch
+    {
+        "Interno" => "Interno no fiscal", "Homologacion" => "Homologación sin efectos económicos",
+        "Produccion" => "Producción", _ => "Histórico sin ambiente verificado"
+    };
+    private void Nota(ComprobanteUnificado f,string accion)
+    {
+        Menu = null;
+        FacturacionV2Route.Nueva(Workspace,comprobanteId:f.Id > 0 ? f.Id : null,accion:accion,homologacionId:f.Operacion);
+    }
+
+    private async Task VerAsync(ComprobanteUnificado f)
+    {
+        Menu = null;
+        if (f.Origen == "Propio") { FacturacionV2Route.Ver(Workspace,f.Id); return; }
+        if (f.Operacion is Guid operacion) { FacturacionHomologacionListado.Abrir(Workspace,operacion); return; }
+        try
+        {
+            var dato = (await new EconomiaApi(Sender).ArchivoComprobanteAsync(f,Vida.Token)).SingleOrDefault();
+            if (dato is null) { Error = "El comprobante ya no está disponible en el archivo."; return; }
+            VerificacionArcaDetalle.Abrir(Workspace,f.Rotulo,dato.Datos,null,"Recuperado de ARCA",dato.Receptor,false,dato.Asociados,null,soloArchivo:true);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { Error = "No se pudo consultar el archivo fiscal."; }
+    }
+
+    private async Task VerPdfAsync(ComprobanteUnificado factura, bool descargar = false)
+    {
+        if (Ocupado) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            var bytes = await new EconomiaApi(Sender).PdfUnificadoAsync(factura, Vida.Token);
+            if (descargar) await JS.InvokeVoidAsync("downloadFromBytes", Vida.Token, Convert.ToBase64String(bytes), "application/pdf", $"Comprobante-{factura.Punto:D4}-{factura.Numero:D8}.pdf");
+            else FacturacionVisorPdf.Abrir(Workspace, factura.Clave,
+                $"Comprobante-{factura.Punto:D4}-{factura.Numero:D8}.pdf", Convert.ToBase64String(bytes));
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException) { Error = FacturacionVisorPdf.ErrorDocumento(ex); }
+        finally { Ocupado = false; }
+    }
+
+    private async Task CargarAsync(int pagina)
+    {
+        if (Ocupado || Vida.IsCancellationRequested)
+        {
+            Logger.LogInformation("[FACTURACION-V2] GET omitido ocupado={Ocupado} cancelado={Cancelado}", Ocupado, Vida.IsCancellationRequested);
+            return;
+        }
+        Ocupado = true; Error = null;
+        try
+        {
+            Logger.LogInformation("[FACTURACION-V2] Listado solicita GET api/facturacion-v2 ventana={Ventana} página={Pagina}", Ventana?.Id, pagina);
+            Datos = await new EconomiaApi(Sender).ComprobantesUnificadosAsync(pagina, Filtro, Filtros, Vida.Token);
+            Pagina = pagina;
+            Logger.LogInformation("[FACTURACION-V2] Listado recibió página={Pagina} filas={Filas}", pagina, Datos.Items.Length);
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested)
+        { Logger.LogInformation("[FACTURACION-V2] GET cancelado por cierre de ventana={Ventana}", Ventana?.Id); }
+        catch (OperationCanceledException)
+        {
+            Logger.LogWarning("[FACTURACION-V2] GET cancelado por el transporte con la ventana abierta");
+            Error = "La consulta se canceló. Volvé a buscar.";
+        }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            Logger.LogWarning("[FACTURACION-V2] GET falló tipo={Tipo} estado={Estado}", e.GetType().Name, (e as HttpRequestException)?.StatusCode);
+            Error = "No se pudo consultar el listado de comprobantes.";
+        }
+        finally { Ocupado = false; }
+    }
+    internal static string Etiqueta(int punto, bool autorizado, string tipo, string letra) =>
+        punto == 0 && !autorizado ? "Interno no fiscal" : string.IsNullOrWhiteSpace(tipo) ? letra : tipo;
+    internal static string Ambiente(int punto, bool autorizado) => autorizado
+        ? "Con autorización registrada · Ambiente histórico sin verificar"
+        : punto == 0 ? "Interno · Sin CAE ni validez fiscal" : "Sin autorización registrada";
+    private void ActualizarEconomia() => _ = InvokeAsync(async () =>
+    {
+        if (Vida.IsCancellationRequested) return;
+        await CargarAsync(Pagina);
+        if (!Vida.IsCancellationRequested) StateHasChanged();
+    });
+    public void Dispose()
+    { Workspace.EconomiaModificada -= ActualizarEconomia; Workspace.HomologacionModificada -= ActualizarEconomia;
+        Logger.LogInformation("[FACTURACION-V2] Listado Dispose ventana={Ventana} ocupado={Ocupado}", Ventana?.Id, Ocupado);
+        Vida.Cancel();
+        Vida.Dispose();
+    }
+}

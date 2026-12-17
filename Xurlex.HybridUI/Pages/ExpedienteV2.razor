@@ -1,0 +1,92 @@
+@namespace IurixBlazor.Pages
+@using IurixBlazor.Components.Expedientes
+@using IurixBlazor.Components.Movimientos
+@using IurixBlazor.Components.Gestiones
+@using IurixBlazor.Components.Ui
+@inject Xurlex.HybridUI.Workspace.WorkspaceWindowService WorkspaceDialogs
+
+<PageTitle>@(Gestion == null ? "Expediente | XurLex" : $"{Title} | XurLex")</PageTitle>
+<div class="expediente-v2">
+    @if (Loading)
+    { <LoadingSkeleton Rows="5" Label="Cargando expediente…" /> }
+    else if (Error != null)
+    { <a href="/gestiones-v2" class="back-link">← Gestiones</a><InlineError Message="@Error" OnRetry="Reload" /> }
+    else if (Gestion != null)
+    {
+        <div class="identity-shell">
+            <ExpedienteHeader Item="Gestion" OnEdit="EditGestion" MovimientosEditables="false" />
+            <nav class="tabs" aria-label="Secciones del expediente">
+                @foreach (var tab in Tabs)
+                {
+                    if (tab.Key == "partes" && !ProcessId.HasValue) continue;
+                    <button type="button" @onclick="() => ChangeSection(tab.Key)" class="@(ActiveSection == tab.Key ? "active" : "")" aria-current="@(ActiveSection == tab.Key ? "page" : null)">
+                        @tab.Label
+                    </button>
+                }
+            </nav>
+        </div>
+        <div class="expediente-scroll">
+        @if (ActiveSection == "resumen")
+        {
+            <ExpedienteResumen Item="Gestion" ProcessFields="ProcessFields" />
+            @if (ProcessError != null) { <InlineError Message="@ProcessError" OnRetry="LoadProcessFields" /> }
+        }
+        @if (ActiveSection is "resumen" or "movimientos")
+        {
+            <section class="activity" aria-busy="@MovementsLoading.ToString().ToLowerInvariant()" aria-labelledby="@ActivityId">
+                <div class="activity-heading"><h2 id="@ActivityId">@(ActiveSection switch { "resumen" => "Actividad reciente", _ => "Movimientos" })</h2>
+                    @if (ActiveSection == "resumen") { <button type="button" class="section-action" @onclick='() => ChangeSection("movimientos")'>Ver movimientos <i class="bi bi-arrow-right" aria-hidden="true"></i></button> }
+                    else if (ActiveSection == "movimientos" && ProcessId.HasValue && Ventanas.Extensiones?.PartesEditor is not null) { <a href="@($"/movimientos/{Gestion.TipoGestion}/{ProcessId}")">Abrir versión actual <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a> }
+                </div>
+                @if (ActiveSection == "movimientos")
+                {
+                    <div class="movement-actions">
+                        @if (Ventanas.Extensiones is not null && ProcessId.HasValue)
+                        {
+                            <PermisoView Permiso="@Permisos.Gestiones.Editar">
+                                <button class="btn btn-primary btn-sm" @onclick="NuevoMovimiento">Nuevo movimiento</button>
+                            </PermisoView>
+                        }
+                        @if (PuedeSincronizar)
+                        {
+                            <PermisoView Permiso="@Permisos.Gestiones.Editar">
+                                @* Botón perteneciente a la sincronización anterior de Dextra (V1) - conservado sin uso *@
+                                @*
+                                <button class="btn btn-outline-primary btn-sm" disabled="@Sincronizando" @onclick="SincronizarDextra">@(Sincronizando ? "Consultando Dextra…" : "Sincronizar Dextra")</button>
+                                *@
+                                <Xurlex.HybridUI.Components.DextraV2.DextraV2Action ProcessId="ProcessId"
+                                    OnViewMovement="id => ViewMovement(id)" OnImported="LoadMovements" @key="ProcessId" />
+                            </PermisoView>
+                        }
+                        @if (EstadoAccion is not null) { <span role="status">@EstadoAccion</span> }
+                    </div>
+                    <form class="movement-search" @onsubmit="SearchMovements" @onsubmit:preventDefault>
+                        <label for="@MovementSearchId">Buscar por título o detalle</label>
+                        <div><input id="@MovementSearchId" type="search" @bind="DraftSearch" @bind:event="oninput" placeholder="Buscar en los movimientos del expediente" />
+                            <button type="submit" disabled="@MovementsLoading">Buscar</button>
+                            @if (!string.IsNullOrWhiteSpace(AppliedSearch)) { <button type="button" class="clear" @onclick="ClearSearch" disabled="@MovementsLoading">Limpiar</button> }
+                        </div>
+                    </form>
+                }
+                @if (MovementsLoading) { <LoadingSkeleton Rows="@(ActiveSection == "resumen" ? 3 : 7)" Label="Actualizando movimientos…" /> }
+                else if (MovementsError != null) { <InlineError Message="@MovementsError" OnRetry="LoadMovements" /> }
+                else if (Movements.Count == 0)
+                { <EmptyState Title="@(string.IsNullOrWhiteSpace(AppliedSearch) ? "Sin movimientos registrados" : "Sin resultados")" /> }
+                else { <MovimientosListV2 Items="Movements" OnView="ViewMovement" OnAttachments='id => ViewMovement(id, "archivos")' OnWritten="VerEscritoMovimiento" OnAgenda='id => ViewMovement(id, "agenda")' OnEdit="EditarMovimiento"
+                    OnDelete="EliminarMovimiento" EdicionDisponible="@(Ventanas.Extensiones is not null)" /> }
+                @if (ActiveSection == "movimientos" && MovementsError == null)
+                { <GestionesPagination Page="Page" PageSize="PageSize" Total="Total" Busy="MovementsLoading" OnPage="ChangePage" OnPageSize="ChangeSize" /> }
+            </section>
+        }
+        else if (ActiveSection == "agenda")
+        {
+            <AgendaExpediente @key="GestionId" GestionId="GestionId" />
+        }
+        else if (ActiveSection == "partes" && ProcessId.HasValue)
+        {
+            <PartesV2 @key="Gestion.Id" Tipo="@Gestion.TipoGestion" ProcesoId="ProcessId.Value" />
+        }
+        else { <EmptyState Title="Sección no encontrada" Description="Seleccioná una sección del expediente." /> }
+        </div>
+    }
+</div>

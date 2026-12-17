@@ -1,0 +1,16 @@
+@namespace Xurlex.HybridUI.Workspace
+@page "/personas-v2"
+@attribute [Authorize(Policy = "Personas.Ver")]
+@layout AdminLayout
+@inject WorkspaceWindowService Workspace
+
+<PageTitle>Personas V2 | Xurlex</PageTitle>
+
+@code {
+    protected override void OnInitialized() => OpenList();
+
+    private void OpenList() => AbrirEn(Workspace);
+
+    public static void AbrirEn(WorkspaceWindowService workspace) => workspace.Open(
+        new("personas-lista", null, "Personas · Listado", typeof(PersonasV2List), StartMaximized: true));
+}

@@ -1,0 +1,36 @@
+﻿@namespace Xurlex.HybridUI.Presupuestos
+
+<div class="mt-2" aria-label="Vista previa de actualización">
+    <strong>Vista previa · solo consulta</strong>
+    @if (Datos.Motivo is { } motivo)
+    {
+        <p class="alert alert-info mb-0 py-1">@motivo</p>
+    }
+    else if (Datos.Lineas is { } lineas)
+    {
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-1">
+                <thead><tr><th>Concepto</th><th>Variable</th><th>Referencia</th><th>Vigente</th><th>Unidades originales</th>
+                    <th>Facturadas</th><th>Pendientes</th><th>Importe facturado</th><th>Saldo anterior</th><th>Saldo actualizado</th></tr></thead>
+                <tbody>
+                    @foreach (var l in lineas)
+                    {
+                        <tr><td>@l.Descripcion</td><td>@(l.Variable ?? "—")</td><td>@Moneda(l.Referencia)</td><td>@Moneda(l.Vigente)</td>
+                            <td>@Unidades(l.UnidadesOriginales)</td><td>@Unidades(l.UnidadesFacturadas)</td><td>@Unidades(l.UnidadesPendientes)</td>
+                            <td>@Moneda(l.Facturado)</td><td>@Moneda(l.SaldoAnterior)</td><td>@Moneda(l.SaldoActualizado)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <p class="mb-0">Facturado <strong>@Moneda(Datos.Facturado)</strong> · Saldo anterior <strong>@Moneda(Datos.Anterior)</strong>
+            · Saldo actualizado <strong>@Moneda(Datos.Actualizado)</strong> · Diferencia <strong>@Moneda(Datos.Diferencia)</strong>
+            · Total resultante <strong>@Moneda(Datos.TotalResultante)</strong></p>
+        <small>Proyección del saldo no facturado. No comprende diferencias por pago efectivo.</small>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public PreviaActualizacion Datos { get; set; } = default!;
+    private static string Moneda(decimal? valor) => valor.HasValue ? PresupuestosV2Api.Importe(valor.Value) : "—";
+    private static string Unidades(decimal? valor) => valor?.ToString("N2", PresupuestosV2Api.Cultura) ?? "—";
+}

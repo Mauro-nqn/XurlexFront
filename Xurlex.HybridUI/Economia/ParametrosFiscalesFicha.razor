@@ -1,0 +1,508 @@
+@namespace Xurlex.HybridUI.Economia
+@using IurixBlazor.Services.Http
+@using System.Net.Http.Json
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<section class="p-3 d-flex flex-column gap-2 h-100">
+    <header class="d-flex justify-content-between border-bottom pb-2">
+        <h2 class="h5 mb-0">@(Certificados ? "Autenticación ARCA" : "Puntos de venta")</h2>
+        @if (!Certificados)
+        { <button class="btn btn-sm btn-primary" disabled="@Ocupado" @onclick="NuevoPunto">Nuevo</button> }
+    </header>
+    @if (Error is not null) { <p class="alert alert-warning" role="alert">@Error</p> }
+    <div class="overflow-auto">
+        @if (Certificados && EmisorInicial == 0)
+        {
+            <label class="mb-2">Ambiente de diagnóstico
+                <select class="form-select form-select-sm" disabled="@Ocupado" @bind="AmbienteConsulta">
+                    <option value="Homologacion">Homologación</option>
+                    <option value="Produccion">Producción · solo consultas</option>
+                </select>
+            </label>
+            <input class="form-control form-control-sm mb-2" aria-label="Buscar profesional o CUIT" @bind="Filtro" @bind:event="oninput" />
+            <p class="small">Vigencias registradas localmente. La habilitación del servicio y de los puntos electrónicos se verifica en ARCA.</p>
+            <table class="table table-sm align-middle">
+                <thead class="table-light"><tr><th>Emisor</th><th>CUIT</th><th>Homologación</th><th>Producción</th><th>Acción</th></tr></thead>
+                <tbody>
+                @foreach (var emisor in Emisores.Where(e => e.Nombre.Contains(Filtro.Trim(), StringComparison.CurrentCultureIgnoreCase) || e.Cuit.Contains(Filtro.Trim())))
+                {
+                    <tr @key="emisor.Id"><td>@emisor.Nombre</td><td>@emisor.Cuit</td>
+                        <td>@Vigencia(emisor.Homologacion, emisor.Desde, emisor.Hasta)
+                            @if (emisor.TicketHomologacionHasta is { } vence) { <small class="d-block">Ticket local hasta @vence.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</small> }</td>
+                        <td>@Vigencia(emisor.Produccion, emisor.DesdeProduccion, emisor.HastaProduccion)</td>
+                        <td><button class="btn btn-sm btn-outline-primary" disabled="@Ocupado" @onclick="() => ParametrosFiscalesRoute.Abrir(Workspace, true, emisor.Id)">Configurar</button>
+                        <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || !(AmbienteConsulta == "Produccion" ? emisor.Produccion : emisor.Homologacion))" @onclick="() => ProbarAsync(emisor)">Probar conexión</button> <button class="btn btn-sm btn-outline-secondary" @onclick="() => ParametrosFiscalesRoute.Abrir(Workspace, false, emisor.Id)">Puntos y series</button></td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        }
+        else if (!Certificados)
+        {
+            <div class="d-flex flex-wrap align-items-end gap-2 mb-2">
+                <label>Profesional
+                    <select class="form-select form-select-sm" disabled="@Ocupado" @bind="IdEmisorPuntos" @bind:after="LeerCatalogoArcaAsync">
+                        <option value="0">Seleccioná</option>
+                        @foreach (var emisor in Emisores)
+                        { <option value="@emisor.Id">@emisor.Nombre · @emisor.Cuit</option> }
+                    </select>
+                </label>
+                <span class="small">Homologación</span>
+                <PermisoView Permiso="Roles.Editar">
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || IdEmisorPuntos <= 0)"
+                        @onclick="AbrirConsultaProduccion">Producción · solo consultas</button>
+                </PermisoView>
+                <button class="btn btn-sm btn-outline-primary" disabled="@(Ocupado || IdEmisorPuntos <= 0)" @onclick="() => ConsultarCatalogoArcaAsync(false)">Consultar ARCA</button>
+                <button class="btn btn-sm btn-primary" disabled="@(Ocupado || IdEmisorPuntos <= 0 || Catalogo?.PersistenciaDisponible != true)" @onclick="() => ConsultarCatalogoArcaAsync(true)">Sincronizar puntos de venta</button>
+            </div>
+            @if (Catalogo is { PersistenciaDisponible: false }) { <p class="small">La migración del catálogo está pendiente. La consulta sigue disponible.</p> }
+            @if (Catalogo?.Consulta is { } consulta)
+            {
+                <p class="small mb-1">Última consulta @consulta.Fecha.ToLocalTime().ToString("dd/MM/yyyy HH:mm") · @consulta.Resultado</p>
+                @foreach (var aviso in consulta.Errores.Concat(consulta.Eventos))
+                { <p class="small mb-1">@aviso.Codigo · @aviso.Texto</p> }
+            }
+            <input class="form-control form-control-sm" aria-label="Buscar punto" placeholder="Número o descripción" @bind="Filtro" @bind:event="oninput" />
+            <table class="table table-sm align-middle">
+                <thead class="table-light"><tr><th>Número</th><th>Descripción local</th><th>Origen</th><th>Modalidad</th><th>Estado remoto</th><th>Baja</th><th>Local</th><th>Acciones</th></tr></thead>
+                <tbody>
+                @foreach (var numero in NumerosPuntos)
+                {
+                    var local = Puntos.FirstOrDefault(p => p.Numero == numero);
+                    var previo = Catalogo?.Verificados.FirstOrDefault(p => p.Punto.Numero == numero);
+                    var remoto = Catalogo?.Consulta?.Puntos.FirstOrDefault(p => p.Numero == numero) ?? previo?.Punto;
+                    <tr @key="numero">
+                        <th scope="row">@numero.ToString("D4")</th><td>@(local?.Nombre ?? "—")</td>
+                        <td>@(remoto is null ? "Local" : local is null ? "ARCA" : "Local y ARCA")</td><td>@(remoto?.Modalidad ?? (PuntosPrueba.Contains(numero) ? "CAE · local" : "—"))</td>
+                        <td>@if (PuntosPrueba.Contains(numero)) { <strong class="d-block">Configurado manualmente · Homologación</strong> }
+                            @(Catalogo?.EstadoDe(numero) ?? (numero == 0 ? "Interno no fiscal" : "Configurado localmente sin verificar"))
+                            @if (previo is not null && Catalogo?.Consulta?.Puntos.Any(p => p.Numero == numero) != true)
+                            { <small class="d-block text-muted">Dato anterior @previo.Fecha.ToLocalTime().ToString("dd/MM/yyyy HH:mm") · @previo.Punto.Estado</small> }
+                        </td>
+                        <td>@(remoto?.Baja?.ToString("dd/MM/yyyy") ?? "—")</td><td>@(local is null ? "—" : local.Activo ? "Activo" : "Inactivo")</td>
+                        <td><details><summary class="btn btn-sm btn-outline-secondary">Acciones</summary>
+                            @if (local is not null) { <button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="() => Editar(local, false)">Editar</button> }
+                            @if (local is null && remoto is not null) { <button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="() => ConfigurarLocal(numero)">Configurar local</button> }
+                                                        @if (numero > 0 && IdEmisorPuntos > 0 && local is { Activo: true, UsaNumeracionLocal: false })
+                            {
+                                <button class="btn btn-sm btn-outline-warning" disabled="@Ocupado" @onclick="() => ConfigurarPruebaAsync(numero)">
+                                    @(PuntosPrueba.Contains(numero) ? "Quitar prueba manual" : "Habilitar prueba manual")
+                                </button>
+                            }
+                            @if (numero > 0 && Emisores.FirstOrDefault(e => e.Id == IdEmisorPuntos) is { } emisor)
+                            { <button class="btn btn-sm btn-outline-primary" disabled="@Ocupado" @onclick="() => AbrirSerieAsync(emisor, numero)">Series</button> }
+                            </details>
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        }
+    </div>
+    @if (Certificados && EmisorProbado is { } emisorComparado && Comparacion.Keys.Count(k => k.Emisor == emisorComparado.Id) > 1)
+    {
+        <table class="table table-sm mb-2">
+            <caption class="caption-top">Comparación de diagnósticos de @emisorComparado.Nombre</caption>
+            <thead><tr><th>Ambiente</th><th>Catálogo</th><th>Puntos</th><th>Tipos</th><th>Serie</th><th>Último</th><th>Fecha</th></tr></thead>
+            <tbody>
+            @foreach (var par in Comparacion.Where(x => x.Key.Emisor == emisorComparado.Id).OrderBy(x => x.Key.Ambiente))
+            {
+                var comparado = par.Value.Resultado;
+                <tr><th scope="row">@NombreAmbiente(par.Key.Ambiente)</th><td>@(comparado?.Catalogo?.Resultado ?? par.Value.Error)</td>
+                    <td>@comparado?.Puntos.Length</td><td>@comparado?.Tipos.Length</td>
+                    <td>@(par.Value.Serie is { } serie ? $"{serie.Punto:D4}/{serie.Tipo}" : "—")</td>
+                    <td>@(comparado?.ErrorSerie?.Codigo ?? comparado?.UltimoNumero?.ToString())</td><td>@(comparado?.Fechas?.Ultima?.ToString("dd/MM/yyyy") ?? "—")</td></tr>
+            }
+            </tbody>
+        </table>
+    }
+    @if (EmisorProbado is { } emisorPrueba && Prueba is { } resultado)
+    {
+        <section class="border rounded p-2">
+            <h3 class="h6">Conexión consultada · @emisorPrueba.Nombre</h3>
+            <p class="small mb-1"><strong>@NombreAmbiente(resultado.Ambiente) · solo consultas</strong> · CUIT @resultado.Catalogo?.Cuit</p>
+            <p class="small mb-1">WSAA @(resultado.TicketReutilizado ? "· ticket reutilizado" : "· ticket obtenido") hasta @resultado.TicketVenceUtc.ToLocalTime().ToString("dd/MM/yyyy HH:mm")
+                · Certificado @resultado.CertificadoDesdeUtc?.ToString("dd/MM/yyyy") a @resultado.CertificadoHastaUtc?.ToString("dd/MM/yyyy")</p>
+            <details class="small mb-1"><summary>Detalles técnicos de WSAA y WSFE</summary><p class="text-break">WSAA @resultado.Wsaa · WSFE @resultado.Wsfe</p></details>
+            @if (resultado.Dummy is { } dummy)
+            { <p class="small mb-1">FEDummy · aplicación @dummy.App · autenticación @dummy.Auth · base @dummy.Db</p> }
+            @if (resultado.Catalogo is { } catalogo)
+            {
+                <p class="small mb-1">@catalogo.Resultado · @resultado.Tipos.Length tipos de comprobante</p>
+                @foreach (var mensaje in catalogo.Errores.Concat(catalogo.Eventos))
+                { <p class="small mb-1">@mensaje.Codigo · @mensaje.Texto</p> }
+            }
+            @if (resultado.Puntos.Length > 0)
+            {
+                <table class="table table-sm mb-2">
+                    <thead><tr><th>Punto</th><th>Modalidad</th><th>Estado informado por ARCA</th><th>Baja</th><th></th></tr></thead>
+                    <tbody>
+                    @foreach (var punto in resultado.Puntos)
+                    {
+                        <tr @key="punto.Numero"><th scope="row">@punto.Numero.ToString("D4")</th><td>@punto.Modalidad</td>
+                            <td>@punto.Estado</td><td>@(punto.Baja?.ToString("dd/MM/yyyy") ?? "—")</td>
+                            <td><button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="() => PuntoPrueba = punto.Numero">Seleccionar serie</button></td></tr>
+                    }
+                    </tbody>
+                </table>
+            }
+            @if (resultado.AvisoPuntos is { } aviso) { <p class="alert alert-warning py-1">@aviso</p> }
+            <div class="d-flex flex-wrap gap-2 align-items-end">
+                <label>Punto de venta a consultar
+                    <input type="number" min="1" class="form-control form-control-sm" @bind="PuntoPrueba" />
+                </label>
+                <label>Tipo
+                    <select class="form-select form-select-sm" @bind="TipoPrueba">
+                        <option value="0">Seleccioná un tipo</option>
+                        @foreach (var t in resultado.Tipos)
+                        { <option value="@t.Codigo">@t.Descripcion</option> }
+                    </select>
+                </label>
+                <label>Concepto
+                    <select class="form-select form-select-sm" @bind="ConceptoPrueba">
+                        <option value="1">Productos</option><option value="2">Servicios</option><option value="3">Productos y servicios</option>
+                    </select>
+                </label>
+                <button class="btn btn-sm btn-outline-primary" disabled="@(Ocupado || PuntoPrueba <= 0 || TipoPrueba == 0)"
+                        @onclick="() => ProbarAsync(emisorPrueba, serie: true)">Consultar serie</button>
+                <button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="CerrarPrueba">Cerrar diagnóstico</button>
+            </div>
+            @if (resultado.ErrorSerie is { } falloSerie) { <p class="alert alert-warning py-1">@falloSerie.Codigo · @falloSerie.Texto</p> }
+            @if (resultado.Fechas is { } fechas)
+            {
+                <p class="small mt-2 mb-0">Consulta correcta @(resultado.SerieVerificadaEn?.ToLocalTime().ToString("dd/MM/yyyy HH:mm")) · Último @resultado.UltimoNumero · Próximo orientativo @resultado.ProximoNumero ·
+                    Última fecha @(fechas.Ultima?.ToString("dd/MM/yyyy") ?? "—") · Fecha mínima @fechas.Minima.ToString("dd/MM/yyyy") · Máxima @fechas.Maxima.ToString("dd/MM/yyyy").
+                    @(fechas.Minima > fechas.Maxima ? "Serie bloqueada por fecha." : "")</p>
+            }
+        </section>
+    }
+    @if (PuntoSeleccionado is { } p)
+    {
+        <fieldset class="border rounded p-2" disabled="@Ocupado">
+            <legend class="h6">@(EsNuevo ? "Nuevo punto de venta" : $"Punto de venta {p.Numero:D4}")</legend>
+
+            <div class="d-flex flex-wrap gap-2 align-items-end">
+                <label>Número <input type="number" class="form-control form-control-sm" min="0" max="99999" readonly="@(!EsNuevo)" @bind="Numero" /></label>
+                <label class="flex-grow-1">Descripción <input class="form-control form-control-sm" maxlength="200" @bind="Nombre" /></label>
+                <label><input type="checkbox" @bind="Activo" /> Activo</label>
+            </div>
+            <button class="btn btn-sm btn-primary mt-2" disabled="@(string.IsNullOrWhiteSpace(Nombre))" @onclick="GuardarPuntoAsync">Guardar</button>
+            <button class="btn btn-sm btn-outline-secondary mt-2" @onclick="Cancelar">Cancelar</button>
+        </fieldset>
+    }
+    @if (EmisorSeleccionado is { } e)
+    {
+        <h3 class="h6">@e.Nombre · CUIT @e.Cuit</h3>
+        <fieldset class="border rounded p-2 mb-2" disabled="@Ocupado">
+            <legend class="h6">Producción</legend>
+            <p>@Vigencia(e.Produccion, e.DesdeProduccion, e.HastaProduccion)</p>
+            <button class="btn btn-sm btn-outline-secondary" disabled="@(!e.Produccion)"
+                    @onclick='() => DiagnosticarFichaAsync(e, "Produccion")'>Probar conexión</button>
+        </fieldset>
+        <fieldset class="border rounded p-2" disabled="@Ocupado">
+                        <legend class="h6">Homologación</legend>
+            <p>@Vigencia(e.Homologacion, e.Desde, e.Hasta)
+                @if (e.TicketHomologacionHasta is { } vence)
+                { <small>· Ticket local hasta @vence.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</small> }
+            </p>
+            <div class="d-flex gap-2 mb-2">
+                <button class="btn btn-sm btn-outline-secondary" disabled="@(!e.Homologacion)"
+                        @onclick='() => DiagnosticarFichaAsync(e, "Homologacion")'>Probar conexión</button>
+                <button class="btn btn-sm btn-outline-secondary" @onclick="() => ParametrosFiscalesRoute.Abrir(Workspace, false, e.Id)">Puntos y series</button>
+            </div>
+            <p class="small">El reemplazo afecta solo a homologación y revoca su ticket local. Los datos de producción se conservan.</p>
+            <div class="d-flex flex-wrap gap-2 align-items-end mb-2">
+                <label>Nombre del sistema (CN) <input class="form-control form-control-sm" maxlength="64" @bind="NombreSistema" /></label>
+                <button class="btn btn-sm btn-outline-secondary" disabled="@string.IsNullOrWhiteSpace(NombreSistema)" @onclick="GenerarCsrAsync">Generar CSR con la clave existente</button>
+                @if (Csr is { } csr)
+                {
+                    <a class="btn btn-sm btn-outline-primary" download="arca-homologacion.csr" href="@CsrUrl(csr)">Descargar CSR</a>
+                }
+            </div>
+            <label class="d-block mb-2">Archivo de certificado PEM <InputFile OnChange="LeerCertificadoAsync" accept=".crt,.cer,.pem" /></label>
+            <label class="d-block mb-2">Archivo de clave privada PEM <InputFile OnChange="LeerClaveAsync" accept=".key,.pem" /></label>
+            <button class="btn btn-sm btn-primary" disabled="@(Certificado is null && Clave is null)" @onclick="GuardarCertificadoAsync">Guardar</button>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="LimpiarCredenciales">Limpiar archivos</button>
+        </fieldset>
+    }
+</section>
+
+@code {
+    [Parameter] public bool Certificados { get; set; }
+    [Parameter] public int EmisorInicial { get; set; }
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private sealed record Punto(int Id, int Numero, string Nombre, bool Activo, bool UsaNumeracionLocal);
+    private sealed record Emisor(int Id, string Cuit, string Nombre, bool Homologacion, bool Produccion,
+        DateTime? Desde, DateTime? Hasta, DateTime? DesdeProduccion, DateTime? HastaProduccion, DateTime? TicketHomologacionHasta);
+    private readonly CancellationTokenSource Vida = new();
+    private const string Ruta = "api/parametros-v2/fiscales/";
+    private Punto[] Puntos = [];
+    private Emisor[] Emisores = [];
+    private Punto? PuntoSeleccionado;
+    private Emisor? EmisorSeleccionado;
+    private string Filtro = "", Nombre = "";
+    private string? Error, Certificado, Clave, Csr;
+    private string NombreSistema = "";
+    private int Numero;
+    private bool Activo, Ocupado, EsNuevo;
+    private int IdEmisorPuntos;
+    private EstadoPuntosArca? Catalogo;
+    private int[] PuntosPrueba = [];
+    private IEnumerable<int> NumerosPuntos => Puntos.Where(p => p.Numero == 0 || IdEmisorPuntos > 0)
+        .Select(p => p.Numero)
+        .Concat(Catalogo?.Consulta?.Puntos.Select(p => p.Numero) ?? [])
+        .Concat(Catalogo?.Verificados.Select(p => p.Punto.Numero) ?? [])
+        .Distinct().Order().Where(n => n.ToString("D4").Contains(Filtro.Trim()) ||
+            Puntos.Any(p => p.Numero == n && p.Nombre.Contains(Filtro.Trim(), StringComparison.CurrentCultureIgnoreCase)));
+
+    private Task LeerCatalogoArcaAsync() => CargarArcaAsync(null);
+    private Task ConsultarCatalogoArcaAsync(bool guardar) => CargarArcaAsync(guardar ? "sincronizar" : "consultar");
+
+    private async Task CargarArcaAsync(string? accion)
+    {
+        if (accion is null) { Catalogo = null; PuntosPrueba = []; CerrarPrueba(); }
+        if (IdEmisorPuntos <= 0) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            var ruta = Ruta + $"puntos/{IdEmisorPuntos}/homologacion";
+            using var r = await Sender.SendAsync(accion is null ? HttpMethod.Get : HttpMethod.Post,
+                accion is null ? ruta : ruta + "/" + accion, cancellationToken: Vida.Token);
+            if (!r.IsSuccessStatusCode)
+            {
+                Error = (await r.Content.ReadFromJsonAsync<ErrorFiscal>(cancellationToken: Vida.Token))?.Error ?? "No se pudo consultar el catálogo ARCA.";
+                return;
+            }
+            Catalogo = await r.Content.ReadFromJsonAsync<EstadoPuntosArca>(cancellationToken: Vida.Token);
+            using var manuales = await Sender.SendAsync(HttpMethod.Get, Ruta + $"puntos/{IdEmisorPuntos}/homologacion/manual", cancellationToken: Vida.Token);
+            if (manuales.IsSuccessStatusCode) PuntosPrueba = await manuales.Content.ReadFromJsonAsync<int[]>(cancellationToken: Vida.Token) ?? [];
+            if (accion == "sincronizar") Workspace.PublicarCambioCatalogoFiscal();
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException)
+        { Error = "No se pudo consultar el catálogo ARCA."; }
+        finally { Ocupado = false; }
+    }
+
+    private async Task ConfigurarPruebaAsync(int numero)
+    {
+        var activar = !PuntosPrueba.Contains(numero);
+        if (!await Workspace.ConfirmAsync(activar ? "Habilitar punto manual de homologación" : "Quitar punto manual",
+            "Esta configuración solo rige en homologación. ARCA determinará si autoriza o rechaza cada solicitud.",
+            activar ? "Habilitar prueba" : "Quitar", origin: Ventana, destructive: false)) return;
+        Ocupado = true;
+        try
+        {
+            using var r = await Sender.SendAsync(HttpMethod.Put,
+                Ruta + $"puntos/{IdEmisorPuntos}/homologacion/manual/{numero}?activo={activar}&confirmado=true",
+                cancellationToken: Vida.Token);
+            if (!r.IsSuccessStatusCode) { Error = "No se pudo cambiar la habilitación del punto."; return; }
+            await LeerCatalogoArcaAsync();
+            Workspace.PublicarCambioCatalogoFiscal();
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (HttpRequestException) { Error = "No se pudo comunicar con la API."; }
+        finally { Ocupado = false; }
+    }
+
+    private async Task AbrirSerieAsync(Emisor emisor, int numero)
+    {
+        await ProbarAsync(emisor);
+        PuntoPrueba = numero;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Ventana is not null)
+        {
+            Ventana.CloseGuard.Busy = () => Ocupado;
+            Ventana.CloseGuard.HasChanges = () => PuntoSeleccionado is { } p &&
+                (EsNuevo || Numero != p.Numero || Nombre != p.Nombre || Activo != p.Activo)
+                || Certificado is not null || Clave is not null;
+        }
+        await CargarAsync();
+        if (!Certificados && EmisorInicial > 0 && IdEmisorPuntos == 0) { IdEmisorPuntos = EmisorInicial; await LeerCatalogoArcaAsync(); }
+    }
+
+    private async Task CargarAsync()
+    {
+        try
+        {
+            using var r = await Sender.SendAsync(HttpMethod.Get, Ruta + (Certificados ? "certificados" : "puntos"), cancellationToken: Vida.Token);
+            r.EnsureSuccessStatusCode();
+            if (Certificados)
+            {
+                Emisores = await r.Content.ReadFromJsonAsync<Emisor[]>(cancellationToken: Vida.Token) ?? [];
+                if (EmisorInicial > 0) EmisorSeleccionado = Emisores.FirstOrDefault(e => e.Id == EmisorInicial);
+            }
+            else
+            {
+                Puntos = await r.Content.ReadFromJsonAsync<Punto[]>(cancellationToken: Vida.Token) ?? [];
+                using var emisores = await Sender.SendAsync(HttpMethod.Get, Ruta + "certificados", cancellationToken: Vida.Token);
+                emisores.EnsureSuccessStatusCode();
+                Emisores = await emisores.Content.ReadFromJsonAsync<Emisor[]>(cancellationToken: Vida.Token) ?? [];
+            }
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException)
+        { Error = "No se pudo consultar el parámetro fiscal."; }
+    }
+
+    private void ConfigurarLocal(int numero) => Editar(new Punto(0, numero, $"Punto {numero:D4}", false, false), true);
+    private void NuevoPunto() => Editar(new Punto(0, 0, "", true, true), true);
+    private void Editar(Punto p, bool nuevo) { PuntoSeleccionado = p; Numero = p.Numero; Nombre = p.Nombre; Activo = p.Activo; EsNuevo = nuevo; }
+    private async Task DiagnosticarFichaAsync(Emisor emisor, string ambiente)
+    {
+        AmbienteConsulta = ambiente;
+        await ProbarAsync(emisor);
+    }
+    private void LimpiarCredenciales() { Certificado = null; Clave = null; Csr = null; NombreSistema = ""; }
+    private void Cancelar() { PuntoSeleccionado = null; LimpiarCredenciales(); }
+    private Task LeerCertificadoAsync(InputFileChangeEventArgs args) => LeerPemAsync(args, esClave: false);
+    private Task LeerClaveAsync(InputFileChangeEventArgs args) => LeerPemAsync(args, esClave: true);
+    private async Task LeerPemAsync(InputFileChangeEventArgs args, bool esClave)
+    {
+        Error = null;
+        if (esClave) Clave = null; else Certificado = null;
+        try
+        {
+            using var reader = new StreamReader(args.File.OpenReadStream(32768, Vida.Token));
+            var texto = await reader.ReadToEndAsync(Vida.Token);
+            if (esClave) Clave = texto; else Certificado = texto;
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (IOException) { Error = "No se pudo leer el archivo PEM o supera el tamaño permitido."; }
+    }
+    private Task GuardarPuntoAsync()
+    {
+        if (PuntoSeleccionado is not { } p) return Task.CompletedTask;
+        return GuardarAsync(EsNuevo ? HttpMethod.Post : HttpMethod.Put,
+            EsNuevo ? "puntos" : $"puntos/{p.Id}",
+            new { Numero, Nombre, Activo, UsaNumeracionLocal = EsNuevo ? Numero == 0 : p.UsaNumeracionLocal });
+    }
+
+    private sealed record RespuestaCsr(string Csr);
+    private static string CsrUrl(string csr) => "data:application/pkcs10;base64," +
+        Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes(csr));
+
+    private async Task GenerarCsrAsync()
+    {
+        if (Ocupado || EmisorSeleccionado is not { } emisor) return;
+        Ocupado = true;
+        Error = null;
+        Csr = null;
+        try
+        {
+            using var r = await Sender.SendAsync(HttpMethod.Post, Ruta + $"certificados/{emisor.Id}/homologacion/csr",
+                JsonContent.Create(new { NombreSistema }), Vida.Token);
+            if (r.IsSuccessStatusCode)
+                Csr = (await r.Content.ReadFromJsonAsync<RespuestaCsr>(cancellationToken: Vida.Token))?.Csr;
+            else
+                Error = (await r.Content.ReadFromJsonAsync<ErrorFiscal>(cancellationToken: Vida.Token))?.Error ?? "No se pudo generar el CSR.";
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { Error = "No se pudo generar el CSR."; }
+        finally { Ocupado = false; }
+    }
+
+    private async Task GuardarCertificadoAsync()
+    {
+        if (Ocupado || EmisorSeleccionado is not { } e || (Certificado is null && Clave is null)) return;
+        if (!await Workspace.ConfirmAsync("Reemplazar certificado de homologación", "Se invalidará el ticket local de homologación.",
+            "Reemplazar", origin: Ventana)) return;
+        await GuardarAsync(HttpMethod.Put, $"certificados/{e.Id}/homologacion", new { Certificado, ClavePrivada = Clave });
+    }
+
+    private async Task GuardarAsync(HttpMethod metodo, string destino, object datos)
+    {
+        if (Ocupado) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            using var r = await Sender.SendAsync(metodo, Ruta + destino, JsonContent.Create(datos), Vida.Token);
+            if (!r.IsSuccessStatusCode)
+            {
+                Error = r.StatusCode is System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Conflict
+                    ? (await r.Content.ReadFromJsonAsync<ErrorFiscal>(cancellationToken: Vida.Token))?.Error
+                    : "No se pudo guardar el parámetro fiscal.";
+                return;
+            }
+            Cancelar();
+            Workspace.PublicarCambioCatalogoFiscal();
+            Workspace.Informar("Parámetro guardado.", Ventana);
+            await CargarAsync();
+
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { Error = "No se pudo guardar el parámetro fiscal."; }
+        finally { Ocupado = false; }
+    }
+
+    private sealed record DummyArca(string App, string Auth, string Db);
+    private sealed record TipoRemoto(int Codigo, string Descripcion);
+    private sealed record RangoFecha(DateOnly Minima, DateOnly Maxima, DateOnly? Ultima);
+    private sealed record PruebaConexion(string Ambiente, DateTime TicketVenceUtc, PuntoArca[] Puntos, TipoRemoto[] Tipos,
+        long? UltimoNumero, long? ProximoNumero, RangoFecha? Fechas, string? AvisoPuntos, DateTimeOffset? SerieVerificadaEn, DummyArca? Dummy, ConsultaPuntosArca? Catalogo,
+        DateTime? CertificadoDesdeUtc, DateTime? CertificadoHastaUtc, string Wsaa, string Wsfe, bool TicketReutilizado, AvisoArca? ErrorSerie);
+    private sealed record ResultadoComparativo(PruebaConexion? Resultado, string? Error, (int Punto, int Tipo)? Serie);
+    private readonly Dictionary<(int Emisor, string Ambiente), ResultadoComparativo> Comparacion = [];
+    private void AbrirConsultaProduccion()
+    {
+        if (IdEmisorPuntos <= 0) return;
+        Workspace.Open(new("consulta-produccion-v2", IdEmisorPuntos.ToString(), "Producción · Consultar puntos, series y comprobantes",
+            typeof(VerificacionArca), new Dictionary<string, object>
+            {
+                [nameof(VerificacionArca.EmisorConsulta)] = IdEmisorPuntos
+            }, InitialWidth: 1100));
+    }
+
+    private string AmbienteConsulta = "Homologacion", AmbienteProbado = "Homologacion";
+    private static string NombreAmbiente(string ambiente) => ambiente == "Produccion" ? "Producción" : "Homologación";
+    private Emisor? EmisorProbado;
+    private PruebaConexion? Prueba;
+    private int PuntoPrueba, TipoPrueba, ConceptoPrueba = 2;
+    private void CerrarPrueba() { Prueba = null; EmisorProbado = null; }
+
+    private async Task ProbarAsync(Emisor emisor, bool serie = false)
+    {
+        if (Ocupado) return;
+        Ocupado = true;
+        Error = null;
+        if (!serie) AmbienteProbado = Certificados ? AmbienteConsulta : "Homologacion";
+        Prueba = null;
+        if (!serie) { PuntoPrueba = 0; TipoPrueba = 0; }
+        EmisorProbado = emisor;
+        try
+        {
+            var parametros = serie ? $"?punto={PuntoPrueba}&tipo={TipoPrueba}&concepto={ConceptoPrueba}" : "?concepto=2";
+            using var r = await Sender.SendAsync(HttpMethod.Post,
+                Ruta + $"certificados/{emisor.Id}/diagnosticar/{AmbienteProbado}" + parametros, cancellationToken: Vida.Token);
+            if (r.IsSuccessStatusCode)
+                Prueba = await r.Content.ReadFromJsonAsync<PruebaConexion>(cancellationToken: Vida.Token);
+            else
+                Error = (await r.Content.ReadFromJsonAsync<ErrorFiscal>(cancellationToken: Vida.Token))?.Error
+                    ?? "No se pudo verificar la conexión del ambiente seleccionado.";
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException or OperationCanceledException)
+        { Error = "No se pudo verificar la conexión del ambiente seleccionado."; }
+        finally
+        {
+            if (!Vida.IsCancellationRequested) Comparacion[(emisor.Id, AmbienteProbado)] = new(Prueba, Error, serie ? (PuntoPrueba, TipoPrueba) : null);
+            Ocupado = false;
+        }
+    }
+    private static string Vigencia(bool configurado, DateTime? desde, DateTime? hasta) => !configurado ? "Sin configurar"
+        : desde is null || hasta is null ? "Configurado · Vigencia sin verificar"
+        : DateTime.UtcNow < desde || DateTime.UtcNow >= hasta ? $"Fuera de vigencia · {desde:dd/MM/yyyy}–{hasta:dd/MM/yyyy}"
+        : $"Vigencia local · {desde:dd/MM/yyyy}–{hasta:dd/MM/yyyy}";
+    private sealed record ErrorFiscal(string? Error);
+    public void Dispose() { Cancelar(); Vida.Cancel(); Vida.Dispose(); }
+}

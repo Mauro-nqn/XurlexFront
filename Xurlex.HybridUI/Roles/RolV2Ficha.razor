@@ -1,0 +1,164 @@
+@namespace Xurlex.HybridUI.Roles
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@inject IInterfazXurlex Interfaz
+@inject AuthenticationStateProvider EstadoAutorizacion
+@implements IDisposable
+
+<div class="ficha-rol">
+    @if (Error is not null) { <div class="alert alert-danger py-1 mb-0" role="alert">@Error</div> }
+    @if (Cargado)
+    {
+        <div class="ficha-campos">
+            <label>Nombre<input class="form-control form-control-sm" @bind="Nombre" @bind:event="oninput" disabled="@(!PuedeGuardar || Ocupado)" /></label>
+            <label>Descripción<input class="form-control form-control-sm" @bind="Descripcion" @bind:event="oninput" disabled="@(!PuedeGuardar || Ocupado)" /></label>
+            @if (!Editar)
+            {
+                <label>Configuración inicial
+                    <select class="form-select form-select-sm" @bind:get="Plantilla" @bind:set="ElegirAsync" disabled="@Ocupado">
+                        <option value="0">Sin permisos</option>
+                        @foreach (var rol in Roles) { <option value="@rol.Id">@rol.Nombre</option> }
+                    </select>
+                </label>
+            }
+        </div>
+        <MatrizPermisos Filas="Filas" SoloLectura="@(!PuedeGuardar || Ocupado)" CambiarRol="Cambiar"
+                        CambiarGrupo="CambiarGrupo" />
+        <footer class="ficha-pie">
+            <small class="me-auto" role="status">@(Ocupado ? "Procesando…" : HayCambios ? "Cambios pendientes" : "Sin cambios pendientes")</small>
+            <button class="btn btn-sm btn-primary" disabled="@(Ocupado || !PuedeGuardar || !HayCambios || string.IsNullOrWhiteSpace(Nombre))" @onclick="GuardarAsync">Guardar</button>
+            <button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="CancelarAsync">Cancelar</button>
+        </footer>
+    }
+    else if (Ocupado) { <p role="status">Cargando ficha…</p> }
+</div>
+
+@code {
+    [Parameter] public int OrigenId { get; set; }
+    [Parameter] public bool Editar { get; set; }
+    [Parameter] public Func<Task>? Guardado { get; set; }
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private RolesV2Api Api => new(Sender);
+    private RolResumen[] Roles = [];
+    private PermisoCatalogo[] Catalogo = [];
+    private RolResumen? Original;
+    private int Plantilla;
+    private string Nombre = "", Descripcion = "";
+    private HashSet<string> Permisos = new(StringComparer.Ordinal);
+    private string? Error;
+    private bool PuedeGuardar, Ocupado, Cargado;
+    private bool HayCambios => Cargado && (Nombre.Trim() != (Original?.Nombre ?? "") ||
+        Descripcion.Trim() != (Original?.Descripcion ?? "") || !Permisos.SetEquals(Original?.Permisos ?? []));
+    private string? Bloqueo(PermisoCatalogo p) => Original?.PermisosInmutables?.Contains(p.Codigo) == true
+        ? "Facultad esencial del rol protegido por el sistema."
+        : !p.Delegable ? p.MotivoBloqueo ?? "Tu cuenta no puede delegar este permiso." : null;
+    private FilaPermiso[] Filas => Catalogo.Select(p =>
+        new FilaPermiso(p, Permisos.Contains(p.Codigo), PuedeGuardar && Bloqueo(p) is null, Bloqueo: Bloqueo(p))).ToArray();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Ventana?.CloseGuard is { } guard)
+        {
+            guard.HasChanges = () => HayCambios;
+            guard.Busy = () => Ocupado;
+        }
+        Ocupado = true;
+        try
+        {
+            var actor = (await EstadoAutorizacion.GetAuthenticationStateAsync()).User;
+            Catalogo = await Api.LeerAsync<PermisoCatalogo[]>("api/roles/catalogo");
+            Roles = await Api.LeerAsync<RolResumen[]>("api/roles");
+            var origen = Roles.FirstOrDefault(r => r.Id == OrigenId);
+            if (Editar && origen is null)
+            {
+                Error = "El rol ya no está disponible.";
+                return;
+            }
+            Original = Editar ? origen : null;
+            PuedeGuardar = Editar ? Original?.PuedeEditar == true : actor.HasClaim("Permiso", "Roles.Crear");
+            if (origen is not null)
+            {
+                Nombre = Editar ? origen.Nombre : $"{origen.Nombre} (copia)";
+                Descripcion = origen.Descripcion ?? "";
+                if (Editar) Permisos = origen.Permisos.ToHashSet(StringComparer.Ordinal);
+                else CargarPlantilla(origen.Id);
+            }
+            Cargado = true;
+        }
+        catch (Exception ex) when (RolesV2Api.EsError(ex)) { Error = RolesV2Api.Mensaje(ex, "No se pudo abrir la ficha."); }
+        finally { Ocupado = false; }
+    }
+
+    private void CargarPlantilla(int id)
+    {
+        Plantilla = id;
+        var origen = Roles.FirstOrDefault(r => r.Id == id);
+        Permisos = Catalogo.Where(p => p.Delegable && origen?.Permisos.Contains(p.Codigo) == true)
+            .Select(p => p.Codigo).ToHashSet(StringComparer.Ordinal);
+    }
+
+    private async Task ElegirAsync(int id)
+    {
+        if (id == Plantilla) return;
+        if (Permisos.Count > 0 && !await Workspace.ConfirmAsync("Cambiar configuración inicial",
+            "La configuración seleccionada reemplazará los permisos del borrador.", "Cambiar", origin: Ventana, destructive: false)) return;
+        CargarPlantilla(id);
+    }
+
+    private void Cambiar((string Codigo, bool Concedido) cambio) => CambiarGrupo(([cambio.Codigo], cambio.Concedido));
+    private void CambiarGrupo((string[] Codigos, bool Concedido) cambio)
+    {
+        if (!PuedeGuardar || Ocupado) return;
+        foreach (var p in Catalogo.Where(p => cambio.Codigos.Contains(p.Codigo) && Bloqueo(p) is null))
+        {
+            if (cambio.Concedido) Permisos.Add(p.Codigo);
+            else Permisos.Remove(p.Codigo);
+        }
+    }
+
+    private async Task GuardarAsync()
+    {
+        if (!PuedeGuardar || Ocupado || !HayCambios || string.IsNullOrWhiteSpace(Nombre)) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            var anteriores = Original?.Permisos ?? [];
+            var altas = Permisos.Except(anteriores).ToArray();
+            var bajas = anteriores.Except(Permisos).ToArray();
+            if (!await Workspace.ConfirmAsync("Guardar rol",
+                $"Permisos concedidos: {ImpactoPermisos.Cantidad(altas.Length)}. Permisos retirados: {ImpactoPermisos.Cantidad(bajas.Length)}. Usuarios asociados: {Original?.UsuariosAsociados ?? 0}.",
+                "Guardar", origin: Ventana, destructive: false, detail: $"Rol: {Nombre.Trim()}\n" +
+                $"Se conceden: {ImpactoPermisos.Resumen(altas, Catalogo)}\nSe retiran: {ImpactoPermisos.Resumen(bajas, Catalogo)}"))
+                return;
+            await Api.GuardarAsync(Original?.Id, new(Nombre.Trim(), Descripcion.Trim(), Original?.Revision, Permisos.Order().ToArray()));
+            var aviso = "Rol guardado.";
+            if (Original is not null)
+            {
+                try { await Interfaz.RefrescarAutorizacionAsync(); }
+                catch (Exception ex) when (RolesV2Api.EsError(ex))
+                { aviso = "Rol guardado. Volvé a iniciar sesión para actualizar los accesos visuales."; }
+            }
+            if (Guardado is not null) await Guardado();
+            if (Ventana is not null) Workspace.Remove(Ventana);
+            Workspace.Informar(aviso, null);
+        }
+        catch (Exception ex) when (RolesV2Api.EsError(ex)) { Error = RolesV2Api.Mensaje(ex, "No se pudo completar la operación. Recargá el listado para comprobar el estado."); }
+        finally { Ocupado = false; }
+    }
+
+    private async Task CancelarAsync()
+    {
+        if ((!HayCambios || await Workspace.ConfirmAsync("Descartar cambios", "Se cerrará la ficha sin guardar.", origin: Ventana)) &&
+            Ventana is not null) Workspace.Remove(Ventana);
+    }
+
+    public void Dispose()
+    {
+        if (Ventana?.CloseGuard is not { } guard) return;
+        guard.HasChanges = null;
+        guard.Busy = null;
+    }
+}

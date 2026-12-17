@@ -1,0 +1,51 @@
+@namespace IurixBlazor.Components.Gestiones
+@using IurixBlazor.Presentation.Gestiones
+<div class="list" role="table" aria-label="Gestiones" aria-colcount="5">
+    <div role="rowgroup" class="head"><div class="grid-row" role="row">
+        <div role="columnheader">Gestión / Cliente</div><div role="columnheader">Expediente</div>
+        <div role="columnheader">Responsable</div><div role="columnheader">Estado</div><div role="columnheader">Acciones</div>
+    </div></div>
+    <div role="rowgroup">
+        @foreach (var g in Items)
+        {
+            <div @key="g.Id" @ref="RowRefs[g.Id]" class="grid-row data-row @(SelectedId == g.Id ? "selected" : "")" role="row" aria-selected="@((SelectedId == g.Id).ToString().ToLowerInvariant())"
+                 @onclick="() => OnSelect.InvokeAsync(g)" @onkeydown="e => SelectKey(e, g)" tabindex="0" aria-label="Consultar @GestionDisplay.Title(g)">
+                <div role="cell" class="identity">
+                    <span class="title">@GestionDisplay.Title(g)</span>
+                    <span class="secondary">@GestionDisplay.Text(g.PersonaNombre, "Sin cliente") <span class="separator">·</span> @g.TipoGestion</span>
+                </div>
+                <div role="cell" class="expediente"><span class="mobile-label">Expediente</span>@(g.TipoGestion == "Judicial" ? GestionDisplay.Text(g.ProcesoJudicial?.NumeroExpediente) : "—")</div>
+                <div role="cell" class="owner"><span class="mobile-label">Responsable</span>@GestionDisplay.Text(g.ResponsableNombre)</div>
+                <div role="cell" class="state"><GestionStatusBadge Value="@GestionDisplay.Status(g)" /></div>
+                <div role="cell" class="actions" @onclick:stopPropagation @onkeydown:stopPropagation
+                     @onpointerdown:stopPropagation @onfocusin:stopPropagation>
+                    <button type="button" title="Consultar detalle" aria-label="Consultar detalle de @GestionDisplay.Title(g)" @onclick="() => OnSelect.InvokeAsync(g)"><i class="bi bi-layout-sidebar-reverse" aria-hidden="true"></i></button>
+                    @if (HasProcess(g))
+                    {
+                        <button type="button" title="Movimientos" aria-label="Movimientos de @GestionDisplay.Title(g)" @onclick="() => OnMovements.InvokeAsync(g)"><i class="bi bi-journal-text" aria-hidden="true"></i></button>
+                    }
+                    <button type="button" title="Abrir ficha" aria-label="Abrir ficha de @GestionDisplay.Title(g)" @onclick="() => OnOpen.InvokeAsync(g)"><i class="bi bi-folder2-open" aria-hidden="true"></i></button>
+                    <PermisoView Permiso="@Permisos.Gestiones.Editar">
+                        <button type="button" title="Editar gestión" aria-label="Editar @GestionDisplay.Title(g)" @onclick="() => OnEdit.InvokeAsync(g)"><i class="bi bi-pencil-square" aria-hidden="true"></i></button>
+                    </PermisoView>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+@code {
+    [Parameter] public IReadOnlyList<GestionDto> Items { get; set; } = Array.Empty<GestionDto>();
+    [Parameter] public int? SelectedId { get; set; }
+    [Parameter] public EventCallback<GestionDto> OnSelect { get; set; }
+    [Parameter] public EventCallback<GestionDto> OnMovements { get; set; }
+    [Parameter] public EventCallback<GestionDto> OnOpen { get; set; }
+    [Parameter] public EventCallback<GestionDto> OnEdit { get; set; }
+    private readonly Dictionary<int, ElementReference> RowRefs = new();
+    protected override void OnParametersSet() => RowRefs.Clear();
+    public async Task FocusRow(int id)
+    {
+        if (RowRefs.TryGetValue(id, out var row)) await row.FocusAsync(preventScroll: true);
+    }
+    private static bool HasProcess(GestionDto g) => g.TipoGestion == "Judicial" ? g.ProcesoJudicial != null : g.ProcesoExtrajudicial != null;
+    private Task SelectKey(KeyboardEventArgs e, GestionDto g) => e.Key == "Enter" ? OnSelect.InvokeAsync(g) : Task.CompletedTask;
+}

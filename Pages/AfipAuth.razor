@@ -1,4 +1,5 @@
-﻿@attribute [Authorize]
+@attribute [Authorize(Policy = "Facturas.Ver")]
+@attribute [Authorize(Policy = "Roles.Editar")]
 
 @page "/afip-auth"
 @inherits AfipAuthBase

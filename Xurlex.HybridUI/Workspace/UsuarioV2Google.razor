@@ -1,0 +1,74 @@
+@using Xurlex.HybridUI.Workspace
+@inject WorkspaceWindowService Workspace
+@namespace Xurlex.HybridUI.Workspace
+@using IurixBlazor.Services.Http
+@inject IApiRequestSender Sender
+@inject IJSRuntime JS
+
+<section class="border-top mt-3 pt-3">
+    <h3 class="h6">Google Calendar</h3>
+    <p class="small" role="status">@Message</p>
+    <div class="d-flex gap-2">
+        <button class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick="RefreshAsync">Comprobar vinculación</button>
+        @if (PuedeAdministrar)
+        {
+            <button class="btn btn-sm btn-outline-primary" disabled="@Busy" @onclick="LinkAsync">Vincular cuenta</button>
+            <button class="btn btn-sm btn-outline-danger" disabled="@(Busy || !Linked)" @onclick="UnlinkAsync">Desvincular</button>
+        }
+    </div>
+    @if (Link is not null)
+    {
+        <a href="@Link" target="_blank" rel="noopener noreferrer">Continuar en Google</a>
+    }
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceWindowState? OrigenAviso { get; set; }
+    [Parameter] public int Id { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? Authentication { get; set; }
+    private bool PuedeAdministrar;
+    private record State(bool Linked, string? Email);
+    private record Login(string Url);
+    private bool Busy, Linked;
+    private string? Message, Link;
+    private UsuariosV2Api Api => new(Sender);
+    protected override Task OnInitializedAsync() => RefreshAsync();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var actor = Authentication is null ? null : (await Authentication).User;
+        PuedeAdministrar = actor?.Identity?.IsAuthenticated == true &&
+            (actor.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value == Id.ToString() ||
+             actor.HasClaim("Permiso", "Usuarios.Editar"));
+    }
+    private Task RefreshAsync() => RunAsync(ReadAsync);
+    private async Task ReadAsync()
+    {
+        var state = await Api.ReadAsync<State>($"api/google/vinculacion?usuarioId={Id}");
+        Linked = state.Linked;
+        Message = Linked ? $"Vinculada · {state.Email}" : "Sin cuenta vinculada.";
+        Link = null;
+    }
+    private Task LinkAsync() => RunAsync(async () =>
+    {
+        var login = await Api.ReadAsync<Login>($"api/google/login?usuarioId={Id}");
+        Link = login.Url;
+    });
+    private async Task UnlinkAsync()
+    {
+        if (!await Workspace.ConfirmAsync("Confirmar eliminación", "¿Desvincular Google Calendar?", "Confirmar", origin: OrigenAviso, destructive: true)) return;
+        await RunAsync(async () =>
+        {
+            await Api.WriteAsync(HttpMethod.Post, $"api/google/desvincular?usuarioId={Id}");
+            await ReadAsync();
+        });
+    }
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (Busy) return;
+        Busy = true;
+        try { await action(); }
+        catch (Exception ex) when (UsuariosV2Api.EsErrorDeCarga(ex)) { Message = "No se pudo comprobar o modificar la vinculación."; }
+        finally { Busy = false; }
+    }
+}

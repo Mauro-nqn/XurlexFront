@@ -11,7 +11,7 @@ namespace IurixBlazor.Shared.Dtos
         public decimal Total { get; set; }
         public EstadoPresupuesto Estado { get; set; }
         public DateTime Fecha { get; set; }
-        public int DistribucionHonorarioId { get; set; }
+        public int? DistribucionHonorarioId { get; set; }
         public List<CrearPresupuestoDetalleDto> Detalles { get; set; } = new();
 
         public int? PlazoValidezDias { get; set; } = 15;

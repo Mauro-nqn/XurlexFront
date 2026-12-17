@@ -1,0 +1,67 @@
+@namespace IurixBlazor.Components.Gestiones
+@using IurixBlazor.Presentation.Gestiones
+<section class="filters" aria-label="Filtros de gestiones">
+    <button type="button" class="mobile-toggle" @onclick="() => Expanded = !Expanded" aria-expanded="@Expanded.ToString().ToLowerInvariant()" aria-controls="gestion-filters">
+        <i class="bi bi-funnel" aria-hidden="true"></i> Filtros
+        <i class="bi @(Expanded ? "bi-chevron-up" : "bi-chevron-down")" aria-hidden="true"></i>
+    </button>
+    <div id="gestion-filters" class="filter-fields" hidden="@(!Expanded)">
+        <div><label for="gestion-client">Persona / Cliente</label>
+            <select id="gestion-client" class="form-select form-select-sm" @bind="Value.PersonaId" disabled="@CatalogsBusy">
+                <option value="">Todas las personas</option>
+                @foreach (var p in Personas) { <option value="@p.Id">@PersonName(p)</option> }
+            </select>
+        </div>
+        <div><label for="gestion-owner">Responsable</label>
+            <select id="gestion-owner" class="form-select form-select-sm" @bind="Value.ResponsableId" disabled="@CatalogsBusy">
+                <option value="">Todos los responsables</option>
+                @foreach (var r in Responsables) { <option value="@r.Id">@r.Apellido @r.Nombre</option> }
+            </select>
+        </div>
+        <div><label for="gestion-type">Tipo de gestión</label>
+            <select id="gestion-type" class="form-select form-select-sm" value="@Value.Tipo" @onchange="TypeChanged">
+                <option value="">Todos los tipos</option><option>Judicial</option><option>Extrajudicial</option>
+            </select>
+        </div>
+        <div><label for="gestion-status">Estado</label>
+            <select id="gestion-status" class="form-select form-select-sm" @bind="Value.EstadoId" disabled="@CatalogsBusy">
+                <option value="">Todos los estados</option>
+                @foreach (var e in Estados.Where(e => string.IsNullOrEmpty(Value.Tipo) || e.TipoProceso == Value.Tipo))
+                { <option value="@e.Id">@e.Nombre · @e.TipoProceso</option> }
+            </select>
+        </div>
+        <button type="button" class="clear" disabled="@Busy" @onclick="OnClear">Limpiar filtros</button>
+    </div>
+    @if (Chips.Count > 0)
+    {
+        <div class="chips" aria-label="Filtros aplicados">
+            <span class="applied">Aplicados:</span>
+            @foreach (var chip in Chips)
+            {
+                <button type="button" class="chip" disabled="@Busy" @onclick="() => OnRemove.InvokeAsync(chip.Key)" aria-label="Quitar filtro: @chip.Label">
+                    @chip.Label <i class="bi bi-x" aria-hidden="true"></i>
+                </button>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public GestionesFiltersState Value { get; set; } = new();
+    [Parameter] public IReadOnlyList<PersonaDto> Personas { get; set; } = Array.Empty<PersonaDto>();
+    [Parameter] public IReadOnlyList<UsuarioDto> Responsables { get; set; } = Array.Empty<UsuarioDto>();
+    [Parameter] public IReadOnlyList<TipoEstadoProcesoDto> Estados { get; set; } = Array.Empty<TipoEstadoProcesoDto>();
+    [Parameter] public IReadOnlyList<GestionFilterChip> Chips { get; set; } = Array.Empty<GestionFilterChip>();
+    [Parameter] public EventCallback OnClear { get; set; }
+    [Parameter] public EventCallback<string> OnRemove { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public bool CatalogsBusy { get; set; }
+    private bool Expanded;
+    public static string PersonName(PersonaDto p) => !string.IsNullOrWhiteSpace(p.RazonSocial) ? p.RazonSocial : $"{p.Apellido} {p.Nombre}".Trim();
+    private void TypeChanged(ChangeEventArgs e)
+    {
+        Value.Tipo = string.IsNullOrWhiteSpace(e.Value?.ToString()) ? null : e.Value.ToString();
+        if (Value.EstadoId.HasValue && !Estados.Any(s => s.Id == Value.EstadoId && (Value.Tipo == null || s.TipoProceso == Value.Tipo)))
+            Value.EstadoId = null;
+    }
+}

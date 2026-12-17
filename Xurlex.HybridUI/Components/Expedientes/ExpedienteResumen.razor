@@ -1,0 +1,34 @@
+@namespace IurixBlazor.Components.Expedientes
+@using IurixBlazor.Presentation.Gestiones
+<div class="summary-grid">
+    <section class="panel">
+        <h2>Datos principales</h2>
+        <dl>
+            <dt>Cliente / Persona</dt><dd>@GestionDisplay.Text(Item.PersonaNombre, "Sin cliente asociado")</dd>
+            <dt>Responsable</dt><dd>@GestionDisplay.Text(Item.ResponsableNombre)</dd>
+            <dt>Tipo</dt><dd>@Item.TipoGestion</dd>
+            <dt>Estado</dt><dd>@GestionDisplay.Text(GestionDisplay.Status(Item), "Sin estado")</dd>
+            <dt>Fecha de inicio</dt><dd>@Item.FechaInicio.ToString("dd/MM/yyyy")</dd>
+            @if (!string.IsNullOrWhiteSpace(Item.GrupoNombre)) { <dt>Grupo</dt><dd>@Item.GrupoNombre</dd> }
+            @if (Item.TipoGestion == "Extrajudicial") { <dt>Materia</dt><dd>@GestionDisplay.Text(Item.ProcesoExtrajudicial?.Materia)</dd> }
+        </dl>
+    </section>
+    <section class="panel">
+        <h2>Proceso @(Item.TipoGestion == "Judicial" ? "judicial" : "extrajudicial")</h2>
+        <dl>
+            @if (Item.TipoGestion == "Judicial" && Item.ProcesoJudicial is { } judicial)
+            {
+                <dt>Nº expediente</dt><dd>@GestionDisplay.Text(judicial.NumeroExpediente)</dd>
+                @if (!string.IsNullOrWhiteSpace(judicial.Instancia)) { <dt>Instancia</dt><dd>@judicial.Instancia</dd> }
+                @foreach (var field in ProcessFields) { <dt>@field.Key</dt><dd>@GestionDisplay.Text(field.Value)</dd> }
+            }
+            else if (Item.TipoGestion == "Extrajudicial" && Item.ProcesoExtrajudicial is { } extra)
+            { <dt>Tipo de asunto</dt><dd>@GestionDisplay.Text(extra.Tipo)</dd><dt>Materia</dt><dd>@GestionDisplay.Text(extra.Materia)</dd> }
+            else { <dt>Proceso</dt><dd>Sin proceso asociado disponible.</dd> }
+        </dl>
+    </section>
+</div>
+@code {
+    [Parameter, EditorRequired] public GestionDto Item { get; set; } = new();
+    [Parameter] public IReadOnlyDictionary<string, string?> ProcessFields { get; set; } = new Dictionary<string, string?>();
+}

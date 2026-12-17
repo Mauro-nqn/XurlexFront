@@ -1,0 +1,23 @@
+.agenda-form { box-sizing: border-box; height: 100%; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; font-size: .875rem; background: #f5f7fa; color: #253b55; }
+.agenda-form-scroll { min-height: 0; overflow: auto; padding: .75rem; }
+.agenda-form fieldset { min-width: 0; margin: 0; }
+.agenda-form legend { float: none; width: auto; margin-bottom: .55rem; font-size: .9rem; font-weight: 650; }
+.agenda-titulo { display: grid; gap: .2rem; margin-bottom: .55rem; }
+.agenda-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .45rem; margin-bottom: .55rem; }
+.agenda-campos label { display: grid; gap: .2rem; }
+.agenda-adicional, .agenda-vinculados { padding: .45rem .6rem; border: 1px solid #dce3eb; border-radius: 5px; margin: .55rem 0; background: white; }
+.agenda-adicional summary { cursor: pointer; font-weight: 600; }
+.agenda-adicional[open] summary { margin-bottom: .45rem; }
+.agenda-privados { display: flex; flex-wrap: wrap; gap: .4rem .8rem; max-height: 8rem; overflow: auto; }
+.agenda-vinculados { display: grid; gap: .4rem; }
+.agenda-vinculados div { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }
+.agenda-vinculados strong { min-width: 5.4rem; }
+.agenda-vinculados button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.agenda-acciones, .agenda-acciones-principales { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+.agenda-acciones { padding: .55rem .75rem; border-top: 1px solid #dce3eb; background: #fff; }
+.agenda-acciones-principales { margin-left: auto; justify-content: end; }
+.agenda-vinculo-etiqueta { min-width: 5.4rem; font-weight: 600; }
+.agenda-vinculados .agenda-vinculo-acciones { margin-left: auto; }
+
+.agenda-confirmacion-fondo { position:absolute; inset:0; z-index:4; background:#24364b55; display:grid; place-items:center; padding:.6rem; }
+.agenda-confirmacion { background:white; border-radius:6px; padding:1rem; width:min(100%,38rem); max-height:100%; overflow:auto; box-shadow:0 4px 20px #24364b55; }

@@ -1,0 +1,460 @@
+@namespace IurixBlazor.Shared
+@using Xurlex.HybridUI.Workspace
+@using Xurlex.HybridUI.Agenda
+@using Xurlex.HybridUI.Roles
+@using Xurlex.HybridUI.Presupuestos
+@using Xurlex.HybridUI.AjustesVariables
+@using Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Estudio
+@using System.Security.Claims
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject IInterfazXurlex Interfaz
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject WorkspaceWindowService Workspace
+@inject IurixBlazor.Services.GestionesWorkspace Ventanas
+@inject AgendaV2Client AgendaApi
+@inject Microsoft.Extensions.Logging.ILogger<AdminLayout> Logger
+@using Microsoft.Extensions.Logging
+
+@if (NativeDesktop)
+{
+    <div class="native-desktop-layout">
+        <div class="agenda-bandeja-nativa"><AgendaCampana /></div>
+        <div hidden="@EsWorkspaceNativo">@Body</div>
+        <div class="native-desktop-workspace" hidden="@(!EsWorkspaceNativo)">
+            <WorkspaceHost PersistAcrossRoutes="true" />
+        </div>
+    </div>
+}
+else
+{
+    <div class="trabajo menu-@Preferencias.Menu @(PanelFijado ? "menu-fijado" : null)">
+        <header class="trabajo-cabecera" inert="@(Borrador is not null)">
+            <button class="cabecera-boton" type="button" aria-label="Fijar o contraer menú"
+                    aria-controls="trabajo-menu" aria-pressed="@(PanelFijado ? "true" : "false")" @onclick="AlternarMenu">
+                <i class="bi bi-list" aria-hidden="true"></i>
+            </button>
+            <a class="marca" href="/main?inicio=1"><img src="_content/Xurlex.HybridUI/images/xurlexHeader.png" alt="Xurlex" /></a>
+            @if (Preferencias.AccesosRapidos)
+            {
+                <nav aria-label="Accesos rápidos" class="accesos">
+                    @foreach (var acceso in Rapidos.Where(a => Tiene(a.Permiso) && Tiene(a.Consulta)))
+                    {
+                        <button type="button" class="cabecera-boton" title="@acceso.Nombre" aria-label="@acceso.Nombre"
+                                @onclick="() => EjecutarRapido(acceso)">
+                            <i class="bi bi-@acceso.Icono" aria-hidden="true"></i>
+                        </button>
+                    }
+                </nav>
+            }
+            <div class="cabecera-derecha">
+                <AgendaCampana />
+                @if (Tiene(MenuTrabajo.Estudio.Permiso))
+                {
+                    <a class="cabecera-boton" href="@MenuTrabajo.Estudio.Ruta" title="@MenuTrabajo.Estudio.Nombre"
+                       aria-label="@MenuTrabajo.Estudio.Nombre" @onclick="() => AbrirAcceso(MenuTrabajo.Estudio)"
+                       @onclick:preventDefault="EsMismaRuta(MenuTrabajo.Estudio)">
+                        <i class="bi bi-building-gear" aria-hidden="true"></i>
+                    </a>
+                }
+                <details class="menu-usuario">
+                    <summary title="@UsuarioNombre" aria-label="@($"Menú de {UsuarioNombre}")"><i class="bi bi-person-circle" aria-hidden="true"></i> <span>@UsuarioNombre</span></summary>
+                    <div class="usuario-opciones">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="EditarPreferencias">Preferencias de interfaz</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="CerrarSesion">Cerrar sesión</button>
+                    </div>
+                </details>
+            </div>
+        </header>
+
+        <div class="trabajo-lateral" inert="@(Borrador is not null)">
+            <nav id="trabajo-menu" aria-label="Módulos de Xurlex" class="trabajo-menu @(GrupoAbierto is not null ? "menu-grupo-abierto" : null)"
+                 @onkeydown="TeclaMenu">
+                @foreach (var grupo in MenuTrabajo.Grupos)
+                {
+                    var disponibles = grupo.Accesos.Where(AccesoPermitido).ToArray();
+                    if (disponibles.Length == 0) continue;
+                    var activo = disponibles.Any(AccesoActivo);
+                    if (disponibles.Length == 1)
+                    {
+                        var acceso = disponibles[0];
+                        <a class="menu-entrada @(activo ? "menu-activo" : null)" href="@Href(acceso)" title="@grupo.Nombre"
+                           aria-label="@acceso.Nombre" aria-current="@(activo ? "page" : null)" @onclick="() => AbrirAcceso(acceso)"
+                           @onclick:preventDefault="EsMismaRuta(acceso)">
+                            <i class="bi bi-@grupo.Icono" aria-hidden="true"></i><span class="menu-texto">@grupo.Nombre</span>
+                        </a>
+                    }
+                    else
+                    {
+                        var abierto = GrupoAbierto == grupo.Nombre;
+                        <button type="button" class="menu-entrada @(activo ? "menu-activo" : null)"
+                                aria-label="@grupo.Nombre" title="@grupo.Nombre" aria-expanded="@(abierto ? "true" : "false")"
+                                @onclick="() => GrupoAbierto = abierto ? null : grupo.Nombre">
+                            <i class="bi bi-@grupo.Icono" aria-hidden="true"></i><span class="menu-texto">@grupo.Nombre</span>
+                            <i class="menu-flecha bi @(abierto ? "bi-chevron-up" : "bi-chevron-down")" aria-hidden="true"></i>
+                        </button>
+                        @if (abierto)
+                        {
+                            <div class="menu-sub">
+                                @foreach (var acceso in disponibles)
+                                {
+                                    <a href="@Href(acceso)" aria-current="@(AccesoActivo(acceso) ? "page" : null)"
+                                       @onclick="() => AbrirAcceso(acceso)" @onclick:preventDefault="EsMismaRuta(acceso)">@acceso.Nombre</a>
+                                }
+                            </div>
+                        }
+                    }
+                }
+            </nav>
+        </div>
+
+        <main class="trabajo-centro" tabindex="-1" inert="@(Borrador is not null)">
+            @if (Listo && EsRutaWorkspace)
+            {
+                <div hidden>@Body</div>
+            }
+            <WorkspaceHost PersistAcrossRoutes="true" Pagina="@(EsRutaWorkspace || !Listo ? null : Body)"
+                           MostrarVentanas="@MostrarVentanas" VentanaActivada="MostrarArea">
+                <ChildContent>
+                    <p>@(Workspace.Windows.Count == 0 ? "Elegí un módulo del menú." : "Restaurá una ventana desde la barra inferior.")</p>
+                </ChildContent>
+            </WorkspaceHost>
+        </main>
+
+        @if (Borrador is { } borrador)
+        {
+            <div class="preferencias-capa" @onkeydown="TeclaPreferencias">
+                <section class="preferencias-panel" role="dialog" aria-modal="true" aria-labelledby="preferencias-titulo">
+                    <h1 id="preferencias-titulo">Preferencias de interfaz</h1>
+                    <p>Se guardan para tu usuario en este navegador.</p>
+                    <label>Menú lateral
+                        <select @ref="SelectorMenu" class="form-select form-select-sm" value="@borrador.Menu"
+                                @onchange="CambiarMenu">
+                            <option value="expandido">Expandido</option><option value="compacto">Compacto</option><option value="automatico">Automático</option>
+                        </select>
+                    </label>
+                    <label>Pantalla inicial
+                        <select class="form-select form-select-sm" value="@borrador.Inicio"
+                                @onchange="CambiarInicio">
+                            @foreach (var acceso in MenuTrabajo.PantallasIniciales.Where(a => Tiene(a.Permiso)))
+                            {
+                                <option value="@acceso.Ruta">@acceso.Nombre</option>
+                            }
+                        </select>
+                    </label>
+                    <label class="form-check-label"><input type="checkbox" class="form-check-input me-1" checked="@borrador.AccesosRapidos"
+                        @onchange="e => Borrador = borrador with { AccesosRapidos = e.Value is true }" /> Mostrar accesos rápidos</label>
+                    <label class="form-check-label"><input type="checkbox" class="form-check-input me-1" checked="@borrador.ListadosRestaurados"
+                        @onchange="e => Borrador = borrador with { ListadosRestaurados = e.Value is true }" /> Abrir listados nuevos en modo restaurado</label>
+                    @if (ErrorPreferencias is not null)
+                    {
+                        <p role="alert" class="text-danger">@ErrorPreferencias</p>
+                    }
+                    <div class="preferencias-acciones">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => Borrador = new()">Restablecer valores</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="CerrarPreferencias">Cancelar</button>
+                        <button type="button" class="btn btn-sm btn-primary" @onclick="GuardarPreferenciasAsync" disabled="@GuardandoPreferencias">Guardar</button>
+                    </div>
+                </section>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    [CascadingParameter(Name = "NativeDesktop")] public bool NativeDesktop { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? Autorizacion { get; set; }
+    private ClaimsPrincipal Actor = new(new ClaimsIdentity());
+    private string UsuarioNombre = "Usuario";
+    private string? ClavePreferencias, ErrorPreferencias, GrupoAbierto, UltimaRuta;
+    private bool PanelFijado, AreaManual, GuardandoPreferencias, Listo, EnfocarPreferencias;
+    private ElementReference SelectorMenu;
+    private readonly CancellationTokenSource Vida = new();
+    private PreferenciasTrabajo Preferencias = new();
+    private PreferenciasTrabajo? Borrador;
+    private static readonly AccesoRapido[] Rapidos =
+    [
+        new("Agenda", "calendar-week", "Agenda.Ver", MenuTrabajo.Agenda),
+        new("Nuevo evento", "calendar-plus", "Agenda.Crear", Consulta: "Agenda.Ver"),
+        new("Gestiones", "folder2-open", "Gestiones.Ver", MenuTrabajo.Gestiones),
+        new("Nueva gestión", "folder-plus", "Gestiones.Crear"),
+        new("Personas", "people", "Personas.Ver", MenuTrabajo.Personas),
+        new("Nueva persona", "person-plus", "Personas.Crear")
+    ];
+    private sealed record AccesoRapido(string Nombre, string Icono, string Permiso, MenuTrabajo.Acceso? Destino = null, string? Consulta = null);
+
+    private string Ruta => Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/').ToLowerInvariant();
+    private string? PermisoRutaWorkspace => Ruta switch
+    {
+        "admin/roles-v2" => "Roles.Ver",
+        "usuarios-v2" => "Usuarios.Ver",
+        "personas-v2" => "Personas.Ver",
+        "agenda-v2" or "agenda-v2/configuracion" => "Agenda.Ver",
+        "config/estudio" => "Roles.Editar",
+        "facturacion-v2" or "facturacion-v2/nueva" => "Facturas.Ver",
+        "parametros-v2/clasificaciones" => "ClasificacionPersonas.Ver",
+        "parametros-v2/puntos-venta" or "parametros-v2/autenticacion-arca" when Tiene("Facturas.Ver") => "Roles.Editar",
+        "recibos-v2" => EconomiaApi.VerRecibos,
+        "cuentas-corrientes-v2" => EconomiaApi.VerCuenta,
+        "ajustes-variables-v2" => AjustesApi.Ver,
+        "presupuestos-v2" => PresupuestosV2Api.Permiso,
+        var ruta when ruta.StartsWith("presupuestos-v2/", StringComparison.Ordinal) &&
+            int.TryParse(ruta["presupuestos-v2/".Length..], out _) => PresupuestosV2Api.Permiso,
+        "gestiones-v2" => "Gestiones.Ver",
+        var ruta when ruta.StartsWith("gestiones-v2/", StringComparison.Ordinal) && ruta.Count(c => c == '/') <= 2 => "Gestiones.Ver",
+        _ => null
+    };
+    private bool EsRutaWorkspace => PermisoRutaWorkspace is { } permiso && Tiene(permiso);
+    private bool EsWorkspaceNativo => EsRutaWorkspace || Ruta is "" or "main";
+    private bool MostrarVentanas => EsRutaWorkspace || AreaManual;
+    private bool AccesoPermitido(MenuTrabajo.Acceso acceso) => Tiene(acceso.Permiso) &&
+        (acceso.Ruta != "/facturacion-v2/nueva" || Tiene("Facturas.Ver") && Tiene("CuentasCorrientes.Ver")) &&
+        (acceso.Ruta is not ("/parametros-v2/puntos-venta" or "/parametros-v2/autenticacion-arca") || Tiene("Facturas.Ver"));
+
+    private bool Tiene(string? permiso) => Actor.Identity?.IsAuthenticated == true && (permiso is null || Actor.HasClaim("Permiso", permiso));
+    private static string Href(MenuTrabajo.Acceso acceso) => acceso == MenuTrabajo.Inicio ? "/main?inicio=1" : acceso.Ruta;
+    private bool EsMismaRuta(MenuTrabajo.Acceso acceso) =>
+        string.Equals("/" + Navigation.ToBaseRelativePath(Navigation.Uri).TrimEnd('/'), Href(acceso), StringComparison.OrdinalIgnoreCase);
+    private bool AccesoActivo(MenuTrabajo.Acceso acceso)
+    {
+        if (MostrarVentanas && Workspace.Active is { } activa)
+        {
+            var rutaActiva = activa.Descriptor.Module switch
+            {
+                "agenda-v2" or "agenda-evento" => "agenda-v2",
+                "agenda-config" => "agenda-v2/configuracion",
+                "personas-lista" or "persona" => "personas-v2",
+                "gestiones-v2" or "gestiones-editor" or "expediente-v2" or "movimiento-editor" or "movimiento-detalle" => "gestiones-v2",
+                "usuarios-lista" or "usuario-ficha" => "usuarios-v2",
+                "roles-v2" or "rol-ficha" => "admin/roles-v2",
+                "estudio-config" => "config/estudio",
+                "facturacion-v2" => "facturacion-v2",
+                "facturacion-nueva-v2" => "facturacion-v2/nueva",
+                "recibos-v2" or "recibo-nuevo-v2" or "recibo-imputacion-v2" => "recibos-v2",
+                "cuentas-corrientes-v2" => "cuentas-corrientes-v2",
+                "ajustes-variables-v2" or "ajuste-variable-ficha" => "ajustes-variables-v2",
+                "presupuestos-v2" or "presupuesto-ficha" => "presupuestos-v2",
+                _ => Ruta
+            };
+            return acceso.Ruta.TrimStart('/') == rutaActiva;
+        }
+        return acceso.Ruta.TrimStart('/').Split('?')[0] == Ruta;
+    }
+
+    protected override void OnInitialized()
+    {
+        if (NativeDesktop) return;
+        UltimaRuta = Navigation.Uri;
+        Navigation.LocationChanged += RutaCambiada;
+        Workspace.Changed += Refrescar;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Autorizacion is not null) Actor = (await Autorizacion).User;
+        if (Ruta is "facturacion-v2" or "facturacion-v2/nueva")
+            Logger.LogInformation("[FACTURACION-V2] Layout ruta={Ruta} MAUI={Maui} permisoConsulta={Consulta} workspaceVisible={Visible}",
+                Ruta, NativeDesktop, Tiene("Facturas.Ver"), NativeDesktop ? EsWorkspaceNativo : MostrarVentanas);
+    }
+
+    private void Refrescar() => _ = InvokeAsync(StateHasChanged);
+    private void RutaCambiada(object? sender, LocationChangedEventArgs args) => _ = InvokeAsync(() =>
+    {
+        if (UltimaRuta == args.Location) return;
+        UltimaRuta = args.Location;
+        GrupoAbierto = null;
+        AreaManual = false;
+        StateHasChanged();
+    });
+
+    private void AlternarMenu()
+    {
+        PanelFijado = !PanelFijado;
+        GrupoAbierto = null;
+    }
+
+    private void TeclaMenu(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape") { GrupoAbierto = null; PanelFijado = false; }
+    }
+
+    private void MostrarArea() => AreaManual = true;
+
+    private void AbrirAcceso(MenuTrabajo.Acceso acceso)
+    {
+        GrupoAbierto = null;
+        if (acceso.Ruta is "/facturacion-v2" or "/facturacion-v2/nueva")
+            Logger.LogInformation("[FACTURACION-V2] Menú Web destino={Destino} autorizado={Autorizado} mismaRuta={MismaRuta}",
+                acceso.Ruta, AccesoPermitido(acceso), EsMismaRuta(acceso));
+        if (!AccesoPermitido(acceso) || !EsMismaRuta(acceso)) return;
+        switch (acceso.Ruta)
+        {
+            case "/agenda-v2": AgendaRoute.AbrirEn(Workspace); break;
+            case "/agenda-v2/configuracion": AgendaConfiguracionRoute.AbrirEn(Workspace); break;
+            case "/gestiones-v2": Ventanas.Listado(); break;
+            case "/personas-v2": PersonasV2.AbrirEn(Workspace); break;
+            case "/usuarios-v2": UsuariosV2.AbrirEn(Workspace); break;
+            case "/admin/roles-v2": RolesV2Route.AbrirEn(Workspace); break;
+            case "/config/estudio": EstudioConfiguracionRoute.AbrirEn(Workspace); break;
+            case "/parametros-v2/clasificaciones": ClasificacionesRoute.Abrir(Workspace); break;
+            case "/parametros-v2/puntos-venta": ParametrosFiscalesRoute.Abrir(Workspace, false); break;
+            case "/parametros-v2/autenticacion-arca": ParametrosFiscalesRoute.Abrir(Workspace, true); break;
+            case "/facturacion-v2": FacturacionV2Route.Listado(Workspace); break;
+            case "/facturacion-v2/nueva" when Tiene("CuentasCorrientes.Ver") && Tiene("Facturas.Ver") && Tiene("Facturas.Crear"): FacturacionV2Route.Nueva(Workspace); break;
+            case "/recibos-v2": RecibosV2Route.AbrirListado(Workspace); break;
+            case "/cuentas-corrientes-v2": CuentaCorrienteV2Route.AbrirListado(Workspace); break;
+            case "/ajustes-variables-v2": AjustesVariablesV2Route.AbrirListado(Workspace); break;
+            case "/presupuestos-v2": PresupuestosV2Route.AbrirListado(Workspace); break;
+            default: AreaManual = false; break;
+        }
+    }
+
+    private void EjecutarRapido(AccesoRapido acceso)
+    {
+        if (!Tiene(acceso.Permiso) || !Tiene(acceso.Consulta)) return;
+        if (acceso.Destino is { } destino)
+        {
+            if (EsMismaRuta(destino)) AbrirAcceso(destino);
+            else Navigation.NavigateTo(destino.Ruta);
+            return;
+        }
+        MostrarArea();
+        switch (acceso.Permiso)
+        {
+            case "Agenda.Crear": Ventanas.NuevoEventoDesdeAcceso(); break;
+            case "Gestiones.Crear": Ventanas.Editor(); break;
+            case "Personas.Crear":
+                Workspace.Open(new("persona", null, "Nueva persona", typeof(PersonaFicha), AllowMultiple: true));
+                break;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (NativeDesktop)
+        {
+            if (firstRender && Workspace.ConsumirInicioSesion())
+                await AbrirAgendaInicialAsync(Navigation.Uri);
+            return;
+        }
+        if (EnfocarPreferencias)
+        {
+            EnfocarPreferencias = false;
+            await SelectorMenu.FocusAsync();
+        }
+        if (!firstRender) return;
+        var inicioSesion = Workspace.ConsumirInicioSesion();
+        var ubicacionInicial = Navigation.Uri;
+        UsuarioNombre = await Interfaz.ObtenerNombreAsync();
+        if (!int.TryParse(Actor.FindFirst("UsuarioId")?.Value ?? Actor.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var usuarioId))
+            usuarioId = await Interfaz.ObtenerUsuarioIdAsync();
+        if (usuarioId > 0)
+        {
+            ClavePreferencias = $"xurlex.interfaz.v1.{usuarioId}";
+            try
+            {
+                var valor = await JS.InvokeAsync<string?>("localStorage.getItem", ClavePreferencias);
+                if (valor is not null && System.Text.Json.JsonSerializer.Deserialize<PreferenciasTrabajo>(valor) is { } preferencias)
+                    Aplicar(preferencias);
+            }
+            catch (Exception ex) when (ex is JSException or System.Text.Json.JsonException) { }
+        }
+        Listo = true;
+        if (inicioSesion && await AbrirAgendaInicialAsync(ubicacionInicial))
+            MostrarArea();
+        if (!Vida.IsCancellationRequested && Navigation.Uri == ubicacionInicial &&
+            Navigation.ToBaseRelativePath(ubicacionInicial).TrimEnd('/') == "main" && Preferencias.Inicio != "/main" &&
+            Tiene(MenuTrabajo.PantallasIniciales.Single(a => a.Ruta == Preferencias.Inicio).Permiso))
+            Navigation.NavigateTo(Preferencias.Inicio, replace: true);
+        StateHasChanged();
+    }
+
+    private async Task<bool> AbrirAgendaInicialAsync(string ubicacionInicial)
+    {
+        bool PuedeAbrir() => !Vida.IsCancellationRequested && Navigation.Uri == ubicacionInicial &&
+            Tiene("Agenda.Ver") && Workspace.Windows.Count == 0 &&
+            Navigation.ToBaseRelativePath(ubicacionInicial).TrimEnd('/') is "" or "main";
+        if (!PuedeAbrir()) return false;
+
+        try
+        {
+            var preferencias = await AgendaApi.PreferenciasAsync(Vida.Token);
+            if (!preferencias.AbrirAlIniciar || !PuedeAbrir()) return false;
+            AgendaRoute.AbrirEn(Workspace, preferencias);
+            return true;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
+    private PreferenciasTrabajo Validar(PreferenciasTrabajo preferencias) => preferencias with
+    {
+        Menu = preferencias.Menu is "expandido" or "compacto" or "automatico" ? preferencias.Menu : "automatico",
+        Inicio = MenuTrabajo.PantallasIniciales.Any(a => a.Ruta == preferencias.Inicio && Tiene(a.Permiso)) ? preferencias.Inicio : "/main"
+    };
+
+    private void Aplicar(PreferenciasTrabajo preferencias)
+    {
+        Preferencias = Validar(preferencias);
+        Workspace.AbrirListadosRestaurados = Preferencias.ListadosRestaurados;
+        PanelFijado = false;
+    }
+
+    private void EditarPreferencias()
+    {
+        Borrador = Validar(Preferencias);
+        ErrorPreferencias = null;
+        EnfocarPreferencias = true;
+    }
+    private void CambiarMenu(ChangeEventArgs args)
+    {
+        if (Borrador is { } borrador) Borrador = borrador with { Menu = args.Value?.ToString() ?? "automatico" };
+    }
+    private void CambiarInicio(ChangeEventArgs args)
+    {
+        if (Borrador is { } borrador) Borrador = borrador with { Inicio = args.Value?.ToString() ?? "/main" };
+    }
+    private void CerrarPreferencias() { if (!GuardandoPreferencias) Borrador = null; }
+    private void TeclaPreferencias(KeyboardEventArgs args) { if (args.Key == "Escape") CerrarPreferencias(); }
+
+    private async Task GuardarPreferenciasAsync()
+    {
+        if (GuardandoPreferencias || Borrador is not { } borrador) return;
+        GuardandoPreferencias = true;
+        ErrorPreferencias = null;
+        try
+        {
+            var preferencias = Validar(borrador);
+            if (ClavePreferencias is null)
+            {
+                ErrorPreferencias = "No se pudo identificar al usuario para guardar sus preferencias.";
+                return;
+            }
+            await JS.InvokeVoidAsync("localStorage.setItem", ClavePreferencias, System.Text.Json.JsonSerializer.Serialize(preferencias));
+            Aplicar(preferencias);
+            Borrador = null;
+        }
+        catch (JSException) { ErrorPreferencias = "No se pudieron guardar las preferencias en este navegador."; }
+        finally { GuardandoPreferencias = false; }
+    }
+
+    private async Task CerrarSesion()
+    {
+        if (Workspace.Windows.Any(window => window.CloseGuard.Busy?.Invoke() == true)) return;
+        if (Workspace.Windows.Any(window => window.CloseGuard.HasChanges?.Invoke() == true) &&
+            !await Workspace.ConfirmAsync("Cerrar sesión", "¿Descartar los cambios sin guardar?")) return;
+        await Interfaz.CerrarSesionAsync();
+    }
+
+    public void Dispose()
+    {
+        Vida.Cancel();
+        Vida.Dispose();
+        Navigation.LocationChanged -= RutaCambiada;
+        Workspace.Changed -= Refrescar;
+    }
+}

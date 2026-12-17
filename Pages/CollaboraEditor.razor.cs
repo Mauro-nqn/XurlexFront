@@ -23,6 +23,12 @@ namespace IurixBlazor.Pages
         [Parameter]
         public int Id { get; set; }
 
+        [Parameter]
+        public string? Tipo { get; set; }
+
+        [SupplyParameterFromQuery(Name = "returnUrl")]
+        public string? ReturnUrl { get; set; }
+
         [Inject]
         private NavigationManager Navigation { get; set; } = default!;
 
@@ -46,6 +52,29 @@ namespace IurixBlazor.Pages
 
         //}
 
+        //protected override void OnParametersSet()
+        //{
+        //    var collaboraServer =
+        //        Configuration["Collabora:ServerUrl"]
+        //        ?? throw new InvalidOperationException(
+        //            "Falta configurar Collabora:ServerUrl");
+
+        //    var wopiBaseUrl =
+        //        Configuration["Collabora:WopiBaseUrl"]
+        //        ?? throw new InvalidOperationException(
+        //            "Falta configurar Collabora:WopiBaseUrl");
+
+        //    var wopiSrc =
+        //        $"{wopiBaseUrl.TrimEnd('/')}/api/collabora/wopi/files/{Id}";
+
+        //    var encodedWopi =
+        //        Uri.EscapeDataString(wopiSrc);
+
+        //    CollaboraUrl =
+        //        $"{collaboraServer.TrimEnd('/')}/browser/dist/cool.html?WOPISrc={encodedWopi}";
+        //}
+
+
         protected override void OnParametersSet()
         {
             var collaboraServer =
@@ -58,8 +87,18 @@ namespace IurixBlazor.Pages
                 ?? throw new InvalidOperationException(
                     "Falta configurar Collabora:WopiBaseUrl");
 
+            var esArchivoMovimiento =
+                string.Equals(
+                    Tipo,
+                    "archivo-movimiento",
+                    StringComparison.OrdinalIgnoreCase);
+
+            var rutaWopi = esArchivoMovimiento
+                ? $"api/collabora/wopi/archivos-movimiento/{Id}"
+                : $"api/collabora/wopi/files/{Id}";
+
             var wopiSrc =
-                $"{wopiBaseUrl.TrimEnd('/')}/api/collabora/wopi/files/{Id}";
+                $"{wopiBaseUrl.TrimEnd('/')}/{rutaWopi}";
 
             var encodedWopi =
                 Uri.EscapeDataString(wopiSrc);
@@ -70,6 +109,13 @@ namespace IurixBlazor.Pages
 
         private void Volver()
         {
+            if (!string.IsNullOrWhiteSpace(ReturnUrl) &&
+                ReturnUrl.StartsWith("/"))
+            {
+                Navigation.NavigateTo(ReturnUrl);
+                return;
+            }
+
             Navigation.NavigateTo("/collabora");
         }
 

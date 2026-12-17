@@ -1,0 +1,309 @@
+@namespace Xurlex.HybridUI.Components.DextraV2
+@using IurixBlazor.Services
+@using Xurlex.HybridUI.Workspace
+@implements IDisposable
+@inject WorkspaceWindowService Workspace
+@inject DextraV2Client Client
+@inject IServiceProvider Services
+
+@if (Enabled)
+{
+    <button type="button" class="btn btn-sm btn-outline-primary" disabled="@Busy" @onclick="RunAsync">
+        @(HttpVerification ? "Verificar Dextra V2 – HTTP" : ProcessId.HasValue ? "Sincronizar Dextra" : "Verificar Dextra V2 – WebView2")
+    </button>
+    @if (ShowFixture && ProcessId.HasValue && Browser is IDextraV2LocalFixture { IsLocalFixtureAvailable: true })
+    {
+        <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Busy" @onclick="RunFixtureAsync">
+            Prueba local WebView2
+        </button>
+    }
+    @if (Message is not null)
+    {
+        <span role="status" class="small">@Message</span>
+    }
+    @if (SessionStatus is not null)
+    {
+        <span role="status" class="small">Sesión Dextra V2 · @SessionStatus</span>
+    }
+    @if (HttpSteps is { Count: > 0 })
+    {
+        <details class="small">
+            <summary>Diagnóstico HTTP</summary>
+            <ol>
+                @foreach (var step in HttpSteps)
+                {
+                    <li class="text-break">
+                        @step.Stage · @step.Method @(step.Host + step.Path) ·
+                        @(step.StatusCode is { } code ? $"HTTP {code}" : "Sin respuesta HTTP") · @step.ElapsedMs ms ·
+                        Location @(step.HasRedirectLocation ? "presente" : "ausente") ·
+                        Cf-Mitigated @(step.HasCfMitigated ? "presente" : "ausente") ·
+                        Content-Type @(step.ContentType ?? "ausente")
+                        <div>
+                            HTTP/@(step.HttpVersion ?? "—") ·
+                            Server @(step.Server ?? "ausente") ·
+                            Cf-Ray @(step.HasCfRay ? "presente" : "ausente") ·
+                            Cf-Cache-Status @(step.CfCacheStatus ?? "ausente") ·
+                            WWW-Authenticate @(step.WwwAuthenticateSchemes is { Length: > 0 } schemes ? string.Join(", ", schemes) : "ausente")
+                        </div>
+                        @if (step.HtmlClassification is { } classification)
+                        {
+                            <div>
+                                HTML @(classification switch
+                                {
+                                    "bloqueo-cloudflare" => "bloqueo de Cloudflare",
+                                    "challenge" => "challenge",
+                                    "acceso-denegado-servidor" => "indicio de acceso denegado del servidor",
+                                    _ => "origen desconocido"
+                                }) · título @(step.HtmlTitle ?? "ausente") ·
+                                textos @(step.HtmlSignals is { Length: > 0 } signals ? string.Join(", ", signals) : "sin coincidencias")
+                            </div>
+                        }
+                    </li>
+                }
+            </ol>
+        </details>
+    }
+}
+
+@code {
+    [Parameter] public int? ProcessId { get; set; }
+    [Parameter] public int UserId { get; set; }
+    [Parameter] public int CredentialId { get; set; }
+    [Parameter] public bool HttpVerification { get; set; }
+    [Parameter] public EventCallback<int> OnViewMovement { get; set; }
+    [Parameter] public EventCallback OnImported { get; set; }
+    private bool Enabled;
+    private bool Busy;
+    private string? Message;
+    private string? SessionStatus;
+    private IReadOnlyList<DextraV2HttpStep>? HttpSteps;
+#if DEBUG
+    private static readonly bool ShowFixture =
+        Environment.GetEnvironmentVariable("XURLEX_DEXTRA_LOCAL_FIXTURE") == "1";
+#else
+    private const bool ShowFixture = false;
+#endif
+    private int ObservedCredentialId;
+
+    private WorkspaceWindowState OpenReview(int processId, DextraV2Review.ReviewState state)
+    {
+        var window = Workspace.Open(new WorkspaceWindowDescriptor("DextraV2", processId.ToString(),
+            "Sincronización Dextra V2", typeof(DextraV2Review),
+            new Dictionary<string, object>
+            {
+                [nameof(DextraV2Review.Result)] = state,
+                [nameof(DextraV2Review.OnViewMovement)] = OnViewMovement,
+                [nameof(DextraV2Review.OnImported)] = OnImported
+            }, InitialWidth: 1040));
+        Workspace.UpdateParameters(window, nameof(DextraV2Review.Result), state);
+        return window;
+    }
+
+    private IDextraV2InteractiveBrowser? Browser;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var status = await Client.GetStatusAsync();
+            Enabled = status?.Enabled == true && (!HttpVerification || status.HttpVerificationEnabled);
+            if (Enabled && !HttpVerification && Services.GetService(typeof(IDextraV2InteractiveBrowser)) is IDextraV2InteractiveBrowser browser)
+            {
+                Browser = browser;
+                Browser.SessionStatusChanged += OnSessionStatusChanged;
+                if (CredentialId > 0)
+                {
+                    ObservedCredentialId = CredentialId;
+                    SessionStatus = await Browser.GetSessionStatusAsync(CredentialId) ?? "Sin sesión judicial.";
+                }
+            }
+        }
+        catch (Exception error) when (DextraV2Error.EsEsperado(error))
+        {
+            Enabled = false;
+        }
+    }
+
+    private CancellationTokenSource? FixtureCancellation;
+    private CancellationTokenSource? PreviewCancellation;
+
+    private async Task RunFixtureAsync()
+    {
+        if (Busy || ProcessId is not { } processId || Browser is not IDextraV2LocalFixture fixture) return;
+        Busy = true;
+        Message = "Ejecutando prueba local con datos ficticios…";
+        using var cancellation = new CancellationTokenSource();
+        FixtureCancellation = cancellation;
+        try
+        {
+            var result = await fixture.RunFixtureAsync(cancellation.Token);
+            var preview = await Client.RequestFixturePreviewAsync(processId, result, cancellation.Token);
+            if (preview is not null) OpenReview(processId, new(preview, null));
+            Message = preview is null ? "La prueba local no devolvió una vista previa."
+                : "Prueba local completada. JSON paginado y PDF ficticio validados.";
+        }
+        catch (OperationCanceledException) { Message = "Prueba local cancelada."; }
+        catch (Exception error) when (error is HttpRequestException or TimeoutException or InvalidOperationException
+            or System.Text.Json.JsonException or System.Runtime.InteropServices.COMException)
+        {
+            Message = "La prueba local no se completó. Comprobá el backend Development y la ventana WebView2.";
+        }
+        finally
+        {
+            FixtureCancellation = null;
+            Busy = false;
+        }
+    }
+
+    private async Task RunAsync()
+    {
+        if (Busy) return;
+        if (ProcessId is { } process && Workspace.Windows.FirstOrDefault(window =>
+            window.Descriptor.Module == "DextraV2" && window.Descriptor.Entity == process.ToString() &&
+            window.CloseGuard.Busy?.Invoke() == true) is { } active)
+        {
+            Workspace.Activate(active);
+            return;
+        }
+        Busy = true;
+        HttpSteps = null;
+        Message = "Comprobando sesión y credencial judicial…";
+        using var cancellation = new CancellationTokenSource();
+        var ct = cancellation.Token;
+        PreviewCancellation = cancellation;
+        DextraV2Error? failure = null;
+        WorkspaceWindowState? review = null;
+        DextraV2Preview? preview = null;
+        DextraV2PreviewBatch? batch = null;
+        IDextraV2LocalDocuments? documentos = null;
+        Func<CancellationToken, IProgress<string>?, Task<DextraV2PreviewBatch>>? recargarLote = null;
+        try
+        {
+            if (HttpVerification)
+            {
+                var result = await Client.VerifyHttpAsync(UserId, CredentialId, ct);
+                HttpSteps = result?.Steps;
+                Message = result?.Status switch
+                {
+                    "verified" => "Credenciales verificadas mediante HTTP.",
+                    "credentials-rejected" => "Keycloak rechazó las credenciales.",
+                    "identity-unconfirmed" => "Identidad judicial no confirmada.",
+                    "session-not-established" => "No se estableció una sesión HTTP.",
+                    "access-denied" => "Acceso denegado.",
+                    "interactive-required" => "Se requiere comprobación interactiva.",
+                    "rate-limited" => "Dextra alcanzó el límite de solicitudes.",
+                    "credential-unreadable" => "La credencial almacenada no está disponible.",
+                    "unsafe-redirect" => "El flujo se detuvo por una redirección no admitida.",
+                    "unexpected-response" => "El portal devolvió una respuesta inesperada.",
+                    "connectivity-error" => "No se pudo completar la conexión HTTP.",
+                    _ => "Transporte HTTP no disponible."
+                };
+                if (result is not null) Message += $" Etapa: {result.Stage}.";
+                return;
+            }
+            if (ProcessId is { } id)
+            {
+                review = OpenReview(id, new(null, "Comprobando sesión…", Cancelar: cancellation.Cancel));
+                review.CloseGuard.Busy = () => Busy;
+                void MostrarEtapa(string etapa)
+                {
+                    if (!ct.IsCancellationRequested && Busy && Workspace.Windows.Contains(review))
+                        Workspace.UpdateParameters(review, nameof(DextraV2Review.Result),
+                            new DextraV2Review.ReviewState(null, etapa, Cancelar: cancellation.Cancel));
+                }
+                IProgress<string> progreso = new Progress<string>(MostrarEtapa);
+                var preferred = Browser is null ? null : await Browser.GetPreferredCredentialAsync().WaitAsync(ct);
+                DextraV2Account? account;
+                try { account = await Client.GetEffectiveAccountAsync(preferred, ct); }
+                catch (HttpRequestException error) when (preferred.HasValue && error.StatusCode == System.Net.HttpStatusCode.Forbidden)
+                {
+                    account = await Client.GetEffectiveAccountAsync(ct: ct);
+                }
+                if (account is not { CredentialsConfigured: true, CredentialId: > 0, IdentityDigest: not null })
+                {
+                    throw new DextraV2PortalException("credencial", "No hay una credencial Dextra configurada para la consulta.");
+                }
+                if (Services.GetService(typeof(IDextraV2LocalDataProvider)) is not IDextraV2LocalDataProvider provider)
+                {
+                    Message = "La obtención local de actuaciones está disponible en MAUI Windows.";
+                    return;
+                }
+
+                batch = await provider.GetBatchAsync(id, account, ct, progreso);
+                documentos = provider as IDextraV2LocalDocuments;
+                recargarLote = (token, reportar) => provider.GetBatchAsync(id, account, token, reportar);
+                progreso.Report("Comparando movimientos…");
+                preview = await Client.RequestPreviewAsync(id, batch, ct);
+                Message = preview is null ? "La consulta no devolvió una vista previa." : null;
+                return;
+            }
+
+            var response = await Client.VerifyAsync(UserId, CredentialId, ct);
+            Message = response switch
+            {
+                null => "Xurlex no pudo comprobar la configuración de Dextra V2.",
+                { CredentialsConfigured: false } => "La credencial está incompleta.",
+                { CredentialReadable: false } => "La credencial está configurada, pero Xurlex no pudo leerla.",
+                _ => "Credencial seleccionada. Autenticación pendiente."
+            };
+            if (response is { IdentityField: { } field, IdentityDigest: { } digest })
+                Message = await OpenBrowserAsync(CredentialId, field, digest, "Cuenta judicial", response.CredentialReadable).WaitAsync(ct);
+        }
+        catch (Exception error) when (DextraV2Error.EsEsperado(error))
+        {
+            failure = DextraV2Error.Clasificar(error, ct);
+            Message = failure.Mensaje;
+        }
+        finally
+        {
+            Busy = false;
+            PreviewCancellation = null;
+            if (review is not null && Workspace.Windows.Contains(review))
+            {
+                review.CloseGuard.Busy = null;
+                Workspace.UpdateParameters(review, nameof(DextraV2Review.Result),
+                    new DextraV2Review.ReviewState(preview, Message, batch, documentos, recargarLote,
+                        Reintentar: preview is null ? RunAsync : null, Error: failure));
+            }
+        }
+    }
+
+    private async Task<string> OpenBrowserAsync(int credentialId, string field, string digest, string account, bool credentialReadable)
+    {
+        if (Browser is null)
+        {
+            if (!credentialReadable) return "Xurlex no pudo leer la contraseña almacenada.";
+            return $"{account} seleccionada. La comprobación interactiva está disponible en MAUI Windows. Transporte programático no disponible.";
+        }
+
+        ObservedCredentialId = credentialId;
+        if (!await Browser.EnsureSessionAsync(credentialId, field, digest))
+        {
+            SessionStatus = await Browser.GetSessionStatusAsync(credentialId) ?? "Sin sesión judicial.";
+            return "No se pudo abrir la sesión judicial.";
+        }
+
+        SessionStatus = await Browser.GetSessionStatusAsync(credentialId) ?? "Sin sesión judicial.";
+        return !credentialReadable
+            ? $"{account} seleccionada. Xurlex no pudo descifrar la contraseña guardada. Si el portal te pide iniciar sesión, ingresá tus credenciales allí. Transporte programático no disponible."
+            : $"{account} seleccionada. Transporte programático no disponible.";
+    }
+
+    private void OnSessionStatusChanged(int credentialId, string? status)
+    {
+        if (credentialId != ObservedCredentialId) return;
+        _ = InvokeAsync(() =>
+        {
+            if (credentialId != ObservedCredentialId) return;
+            SessionStatus = status ?? "Sin sesión judicial.";
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose()
+    {
+        FixtureCancellation?.Cancel();
+        PreviewCancellation?.Cancel();
+        if (Browser is not null) Browser.SessionStatusChanged -= OnSessionStatusChanged;
+    }
+}

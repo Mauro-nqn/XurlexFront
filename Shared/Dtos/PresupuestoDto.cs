@@ -1,4 +1,4 @@
-﻿using IurixBlazor.Shared.Enums;
+using IurixBlazor.Shared.Enums;
 
 namespace IurixBlazor.Shared.Dtos
 {
@@ -16,7 +16,7 @@ namespace IurixBlazor.Shared.Dtos
         public EstadoPresupuesto Estado { get; set; } = EstadoPresupuesto.Presupuestado;
         public DateTime Fecha { get; set; } = DateTime.Now;
 
-        public int DistribucionHonorarioId { get; set; }
+        public int? DistribucionHonorarioId { get; set; }
         public DistribucionHonorarioDto? DistribucionHonorario { get; set; }
 
         public List<PresupuestoDetalleDto> Detalles { get; set; } = new();

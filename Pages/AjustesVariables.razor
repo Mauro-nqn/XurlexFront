@@ -1,4 +1,4 @@
-﻿@attribute [Authorize]
+@attribute [Authorize]
 
 @page "/ajustes-variables"
 @inherits AjustesVariablesBase
@@ -35,7 +35,6 @@
                     <td>@(v.Activa ? "Sí" : "No")</td>
                     <td class="text-center">
                         <button class="btn btn-sm btn-info me-2" @onclick="() => Editar(v.Id)">✏️ Editar</button>
-                        <button class="btn btn-sm btn-danger" @onclick="() => Eliminar(v.Id)">🗑️</button>
                     </td>
                 </tr>
             }

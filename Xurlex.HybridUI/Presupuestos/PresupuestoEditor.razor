@@ -1,0 +1,249 @@
+@namespace Xurlex.HybridUI.Presupuestos
+@using System.Text.Json
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<section class="documento">
+    <header class="documento-cabecera">
+        <div><h1>@Titulo</h1><span>@(Id > 0 ? $"Presupuesto #{Id}" : "Estado inicial: Presupuestado")</span></div>
+    </header>
+
+    @if (Error is not null) { <p class="alert alert-warning m-1" role="alert">@Error</p> }
+    @if (Opciones is { } opciones)
+    {
+        <div class="editor-form">
+            <fieldset class="datos-documento" disabled="@(!PuedeGuardar || Ocupado)">
+                <legend>Datos del presupuesto</legend>
+                <label class="editor-nombre">Nombre <input class="form-control form-control-sm @(Campo == "nombre" ? "is-invalid" : null)" required maxlength="250" @bind="Modelo.Nombre" @bind:event="oninput" /></label>
+                <label>Fecha <input class="form-control form-control-sm" type="date" required @bind="Modelo.Fecha" /></label>
+                <label>Validez en días <input class="form-control form-control-sm" type="number" min="0" @bind="Modelo.PlazoValidezDias" /></label>
+                <label>Distribución
+                    <select class="form-select form-select-sm" @bind="Modelo.DistribucionHonorarioId">
+                        <option value="">Sin distribución asignada</option>
+                        @foreach (var d in opciones.Distribuciones) { <option value="@d.Id">@d.Nombre</option> }
+                    </select>
+                </label>
+                <label>Variable de ajuste
+                    <select class="form-select form-select-sm" @bind="Modelo.AjusteVariableId">
+                        <option value="">Sin ajuste / Importe fijo</option>
+                        @foreach (var ajuste in opciones.Ajustes.Where(a => a.Activa || a.Id == Modelo.AjusteVariableId))
+                        {
+                            <option value="@ajuste.Id">@ajuste.Nombre</option>
+                        }
+                    </select>
+                </label>
+                @if (Modelo.AjusteVariableId is not null)
+                {
+                    <div class="editor-ajuste">
+                        @if (ValorReferencia is { } valor && valor > 0)
+                        {
+                            <span>Referencia @PresupuestosV2Api.Importe(valor)</span>
+                            @if (VigenciaReferencia is { } vigente) { <small>Vigencia @vigente.ToString("dd/MM/yyyy")</small> }
+                        }
+                    </div>
+                }
+            </fieldset>
+            <fieldset class="editor-cliente" disabled="@(!PuedeGuardar || Ocupado)">
+                <legend>Cliente</legend>
+                <SelectorClienteEconomico Cliente="Cliente" Seleccionado="Seleccionar" PuedeBuscar="PuedeBuscar" Invalido="@(Campo == "cliente")" />
+            </fieldset>
+            <fieldset class="editor-lineas" disabled="@(!PuedeGuardar || Ocupado)">
+                <legend>Conceptos</legend>
+                <div class="documento-cuerpo">
+                    <table class="table table-sm align-middle">
+                        <thead><tr><th>Descripción</th><th>Cantidad</th><th>Precio unitario</th><th>IVA</th><th>Subtotal</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var item in Modelo.Items)
+                            {
+                                <tr @key="item" class="@(ReferenceEquals(ItemInvalido, item) ? "table-danger" : null)">
+                                    <td class="editor-descripcion"><textarea class="form-control form-control-sm" aria-label="Descripción" @ref="item.DescripcionInput" rows="2" maxlength="4000" @bind="item.Descripcion" @bind:event="oninput"></textarea></td>
+                                    <td><input class="form-control form-control-sm text-end" type="number" aria-label="Cantidad" min="0.000001" step="any" required @bind="item.Cantidad" @bind:event="oninput" /></td>
+                                    <td><input class="form-control form-control-sm text-end" type="number" aria-label="Precio unitario" min="0" step="any" required @bind="item.PrecioUnitario" @bind:event="oninput" /></td>
+                                    <td><select class="form-select form-select-sm" aria-label="Alícuota de IVA" @bind="item.IvaAlicuotaId">
+                                        @foreach (var iva in opciones.Iva) { <option value="@iva.Id">@iva.Porcentaje.ToString("0.##", PresupuestosV2Api.Cultura) %</option> }
+                                    </select></td>
+                                    <td class="text-end text-nowrap">@PresupuestosV2Api.Importe(item.Cantidad * item.PrecioUnitario)</td>
+                                    <td><button class="btn btn-sm btn-outline-secondary" type="button" title="Quitar concepto" aria-label="Quitar concepto" @onclick="() => Modelo.Items.Remove(item)"><i class="bi bi-trash" aria-hidden="true"></i></button></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-primary align-self-start" disabled="@(Modelo.Items.Count >= 250)" @onclick="AgregarYEnfocar">Agregar ítem</button>
+            </fieldset>
+
+            <div class="documento-totales">
+                <div class="editor-observaciones"><label>Observaciones públicas <small>Visibles en el PDF</small><textarea class="form-control form-control-sm" maxlength="8000" rows="2" disabled="@(!PuedeGuardar || Ocupado)" @bind="Modelo.ObservacionesPublicas" @bind:event="oninput"></textarea></label>
+                    <label>Notas internas <small>Solo para el estudio</small><textarea class="form-control form-control-sm" maxlength="8000" rows="2" disabled="@(!PuedeGuardar || Ocupado)" @bind="Modelo.NotasInternas" @bind:event="oninput"></textarea></label>
+                    @if (Id > 0 && Fuente?.Ficha.Observaciones is { Length: > 0 } historico)
+                    {
+                        <details><summary>Observaciones históricas excluidas del PDF</summary><p class="text-break" style="white-space:pre-wrap">@historico</p></details>
+                    }
+                </div>
+                <dl><div><dt>Subtotal</dt><dd>@PresupuestosV2Api.Importe(Neto)</dd></div><div><dt>IVA</dt><dd>@PresupuestosV2Api.Importe(Iva)</dd></div><div><dt>Total</dt><dd>@PresupuestosV2Api.Importe(Neto + Iva)</dd></div>
+                    @if (ValorReferencia is > 0 and { } referencia)
+                    {
+                        <div><dt>Equivalencia</dt><dd>@(((Neto + Iva) / referencia).ToString("N2", PresupuestosV2Api.Cultura)) @AjusteSeleccionado?.Nombre</dd></div>
+                    }
+                </dl>
+            </div>
+            @if (!PuedeGuardar) { <p class="alert alert-warning mb-0">Tu cuenta ya no puede guardar este presupuesto.</p> }
+        </div>
+            <footer class="documento-pie">
+                <button type="button" class="btn btn-sm btn-primary" disabled="@(Ocupado || !PuedeGuardar)" @onclick="GuardarAsync">Guardar</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="CancelarAsync">Cancelar</button>
+            </footer>
+    }
+    else if (Error is null) { <p role="status">Cargando editor…</p> }
+    else { <button class="btn btn-sm btn-outline-secondary align-self-start" @onclick="CancelarAsync">Volver</button> }
+</section>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [Parameter] public int? OrigenId { get; set; }
+    [Parameter] public EventCallback<int> Guardado { get; set; }
+    [Parameter] public EventCallback Cancelado { get; set; }
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? Autorizacion { get; set; }
+    private readonly CancellationTokenSource Vida = new();
+    private readonly BorradorPresupuesto Modelo = new();
+    private PresupuestosV2Api Api => new(Sender);
+    private OpcionesPresupuesto? Opciones;
+    private PresupuestoConsulta? Fuente;
+    private ClientePresupuesto? Cliente;
+    private LineaBorrador? ItemInvalido;
+    private string Inicial = "";
+    private string? Error, Campo;
+    private bool Ocupado, PuedeGuardar, PuedeBuscar;
+    private string Titulo => Id > 0 ? "Editar presupuesto" : OrigenId.HasValue ? "Duplicar presupuesto" : "Nuevo presupuesto";
+    private bool HayCambios() => Opciones is not null && JsonSerializer.Serialize(Modelo) != Inicial;
+    private decimal Neto => Modelo.Items.Sum(i => i.Cantidad * i.PrecioUnitario);
+    private decimal Iva => Modelo.Items.Sum(i => Math.Round(i.Cantidad * i.PrecioUnitario *
+        ((Opciones?.Iva.FirstOrDefault(v => v.Id == i.IvaAlicuotaId)?.Porcentaje ?? 0) / 100), 2, MidpointRounding.AwayFromZero));
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var actor = Autorizacion is null ? null : (await Autorizacion).User;
+        PuedeGuardar = actor?.HasClaim("Permiso", PresupuestosV2Api.Permiso) == true &&
+            actor.HasClaim("Permiso", Id > 0 ? PresupuestosV2Api.Editar : PresupuestosV2Api.Crear);
+        PuedeBuscar = actor?.HasClaim("Permiso", "Personas.Ver") == true;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Ventana is not null)
+        {
+            Ventana.CloseGuard.HasChanges = HayCambios;
+            Ventana.CloseGuard.Busy = () => Ocupado;
+        }
+        try
+        {
+            if (Id > 0 || OrigenId.HasValue)
+            {
+                Fuente = await Api.ConsultarAsync(Id > 0 ? Id : OrigenId!.Value, Vida.Token);
+                if (Id > 0 ? !Fuente.PuedeEditar : !Fuente.PuedeDuplicar) { Error = "El presupuesto ya no admite este modo de edición."; return; }
+                var p = Fuente.Ficha;
+                Cliente = p.Cliente;
+                Modelo.PersonaId = p.Cliente.Id;
+                Modelo.Nombre = Id > 0 ? p.Nombre : $"Copia de {p.Nombre}";
+                if (Id > 0) Modelo.Fecha = DateOnly.FromDateTime(p.Fecha);
+                Modelo.DistribucionHonorarioId = p.DistribucionHonorarioId;
+                Modelo.PlazoValidezDias = p.PlazoValidezDias;
+                Modelo.ObservacionesPublicas = p.ObservacionesPublicas;
+                Modelo.NotasInternas = Id > 0 ? p.NotasInternas : null;
+                Modelo.AjusteVariableId = p.Items.FirstOrDefault()?.AjusteVariableId;
+                Modelo.Revision = Id > 0 ? Fuente.Revision : null;
+                Modelo.OrigenId = OrigenId;
+                Modelo.Items.AddRange(p.Items.Select(i => new LineaBorrador { Id = i.Id, Descripcion = i.Descripcion,
+                    Cantidad = i.Cantidad, PrecioUnitario = i.PrecioUnitario, IvaAlicuotaId = i.IvaAlicuotaId }));
+            }
+            Opciones = await Api.OpcionesAsync(Vida.Token);
+            if (Modelo.Items.Count == 0) Agregar();
+            Inicial = JsonSerializer.Serialize(Modelo);
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        { Error = PresupuestosV2Api.Mensaje(ex, "No se pudo preparar el editor."); }
+    }
+
+    private OpcionPresupuesto? AjusteSeleccionado => Opciones?.Ajustes.FirstOrDefault(a => a.Id == Modelo.AjusteVariableId);
+    private EquivalenciaPresupuesto? ReferenciaHistorica => Fuente?.Equivalencias?.FirstOrDefault(e => e.VariableId == Modelo.AjusteVariableId);
+    private decimal? ValorReferencia => ReferenciaHistorica?.Valor ?? AjusteSeleccionado?.ValorActual;
+    private DateTimeOffset? VigenciaReferencia => ReferenciaHistorica is { } historica
+        ? historica.VigenteDesde : AjusteSeleccionado?.VigenteDesde;
+
+    private LineaBorrador? PendienteDeFoco;
+    private void AgregarYEnfocar()
+    {
+        Agregar();
+        PendienteDeFoco = Modelo.Items[^1];
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (PendienteDeFoco is not { } item) return;
+        PendienteDeFoco = null;
+        await item.DescripcionInput.FocusAsync();
+    }
+
+    private void Agregar() => Modelo.Items.Add(new() { IvaAlicuotaId = Opciones?.Iva.FirstOrDefault(i => i.Porcentaje == 21)?.Id ??
+        Opciones?.Iva.FirstOrDefault()?.Id ?? 0 });
+
+    private void Seleccionar(ClientePresupuesto cliente)
+    {
+        Cliente = cliente;
+        Modelo.PersonaId = cliente.Id;
+        if (Campo == "cliente") { Campo = null; Error = null; }
+    }
+
+    private async Task GuardarAsync()
+    {
+        if (Ocupado || !PuedeGuardar || Opciones is null) return;
+        Campo = null;
+        ItemInvalido = null;
+        if (Modelo.PersonaId == 0) { Campo = "cliente"; Error = "Seleccioná un cliente."; return; }
+        if (string.IsNullOrWhiteSpace(Modelo.Nombre)) { Campo = "nombre"; Error = "Ingresá el nombre del presupuesto."; return; }
+        if (Modelo.Fecha == default || Modelo.PlazoValidezDias < 0) { Error = "Revisá la fecha y los días de validez."; return; }
+        if (Modelo.Items.Count == 0) { Error = "Agregá al menos un concepto."; return; }
+        var indice = Modelo.Items.FindIndex(i => i.Cantidad <= 0 || i.Cantidad > 1000000 || i.PrecioUnitario < 0 || i.PrecioUnitario > 1000000000 || i.IvaAlicuotaId <= 0);
+        if (indice >= 0)
+        {
+            ItemInvalido = Modelo.Items[indice];
+            Error = $"Revisá la cantidad, el precio y la alícuota del concepto {indice + 1}.";
+            return;
+        }
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            var id = await Api.GuardarAsync(Id > 0 ? Id : null, Modelo, Vida.Token);
+            Inicial = JsonSerializer.Serialize(Modelo);
+            await Guardado.InvokeAsync(id);
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        { Error = PresupuestosV2Api.Mensaje(ex, "No se pudo guardar el presupuesto."); }
+        catch (ValidacionPresupuestoException ex) { Error = ex.Message; }
+        finally { Ocupado = false; }
+    }
+
+    private async Task CancelarAsync()
+    {
+        if (!Ocupado && (!HayCambios() || await Workspace.ConfirmAsync("Cancelar edición", "¿Descartar los cambios?", origin: Ventana)))
+            await Cancelado.InvokeAsync();
+    }
+
+    public void Dispose()
+    {
+        Vida.Cancel();
+        Vida.Dispose();
+        if (Ventana is not null)
+        {
+            Ventana.CloseGuard.HasChanges = null;
+            Ventana.CloseGuard.Busy = null;
+        }
+    }
+}

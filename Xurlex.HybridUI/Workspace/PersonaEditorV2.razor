@@ -1,0 +1,319 @@
+@namespace Xurlex.HybridUI.Workspace
+@using IurixBlazor.Shared.Enums
+@inherits CrearEditarPersonaBaseDialog
+@inject IServiceProvider HostServices
+@inject WorkspaceWindowService CatalogosWorkspace
+
+@if (_anotherEditor)
+{
+    <div class="alert alert-warning m-3" role="alert">
+        Esta persona ya está en edición en otra ventana.
+        <button type="button" class="btn btn-sm btn-outline-secondary ms-2" @onclick="CancelarV2">Volver</button>
+    </div>
+}
+else if (AccesoPermitido is null)
+{
+    <p class="m-3" role="status">Cargando formulario…</p>
+}
+else if (AccesoPermitido != true)
+{
+    <p class="alert alert-warning m-3" role="alert">No tenés permiso para realizar esta operación.</p>
+}
+else
+{
+    <div class="persona-editor @(Native ? "native" : null)">
+    @if (!PuedeEditar)
+    {
+        <p class="alert alert-warning m-2" role="alert">Se retiró el permiso de edición. Los cambios pendientes no se pueden guardar.</p>
+    }
+    <EditForm EditContext="@EditContext" OnValidSubmit="GuardarSiAutorizado">
+        <div class="editor-scroll" inert="@(!PuedeEditar)">
+        <header><span>@(Id.HasValue ? "Edición" : "Alta")</span><h2>@(Id.HasValue ? "Editar persona" : "Nueva persona")</h2></header>
+        <DataAnnotationsValidator />
+        <ValidationSummary class="validation-summary" />
+
+        <fieldset disabled="@(Guardando || Consultando)">
+            <legend>Identificación y datos generales</legend>
+            <div class="fields">
+                <label>Tipo de persona
+                    <InputSelect class="form-select form-select-sm" @bind-Value="Form.Tipo" @bind-Value:after="CambiarTipo">
+                        @foreach (var tipo in Enum.GetValues<TipoPersona>())
+                        {
+                            <option value="@tipo">@(tipo == TipoPersona.Fisica ? "Física" : "Jurídica")</option>
+                        }
+                    </InputSelect>
+                </label>
+                <label>Clasificación
+                    <InputSelect class="form-select form-select-sm" @bind-Value="Form.ClasificacionId">
+                        <option value="">Seleccionar</option>
+                        @foreach (var clas in Clasificaciones)
+                        {
+                            <option value="@clas.Id">@clas.Nombre</option>
+                        }
+                    </InputSelect>
+                    <ValidationMessage For="() => Form.ClasificacionId" />
+                </label>
+                @if (Form.Tipo == TipoPersona.Fisica)
+                {
+            <label>Nombre
+                <InputText class="form-control form-control-sm" @bind-Value="Form.Nombre" autocomplete="given-name" />
+                <ValidationMessage For="() => Form.Nombre" />
+            </label>
+            <label>Apellido
+                <InputText class="form-control form-control-sm" @bind-Value="Form.Apellido" autocomplete="family-name" />
+                <ValidationMessage For="() => Form.Apellido" />
+            </label>
+                    <label>DNI
+                        <InputText class="form-control form-control-sm" @bind-Value="Form.DNI" disabled="@DisableDNI"
+                                   inputmode="numeric" @bind-Value:after="CambiarDni" />
+                        <ValidationMessage For="() => Form.DNI" />
+                    </label>
+                    <label>Fecha de nacimiento
+                        <InputDate class="form-control form-control-sm" @bind-Value="Form.FechaNacimiento" />
+                    </label>
+            <label>Nacionalidad
+                <InputText class="form-control form-control-sm" @bind-Value="Form.Nacionalidad" />
+                <ValidationMessage For="() => Form.Nacionalidad" />
+            </label>
+            <label>Estado civil
+                <InputText class="form-control form-control-sm" @bind-Value="Form.EstadoCivil" />
+                <ValidationMessage For="() => Form.EstadoCivil" />
+            </label>
+                }
+                else
+                {
+            <label>Razón social
+                <InputText class="form-control form-control-sm" @bind-Value="Form.RazonSocial" autocomplete="organization" />
+                <ValidationMessage For="() => Form.RazonSocial" />
+            </label>
+                }
+            </div>
+        </fieldset>
+
+        <fieldset disabled="@(Guardando || Consultando)">
+            <legend>Contacto</legend>
+            <div class="fields">
+            <label>Correo electrónico
+                <InputText class="form-control form-control-sm" @bind-Value="Form.Email" type="email" autocomplete="email" />
+                <ValidationMessage For="() => Form.Email" />
+            </label>
+            <label>Teléfono
+                <InputText class="form-control form-control-sm" @bind-Value="Form.Telefono" type="tel" />
+                <ValidationMessage For="() => Form.Telefono" />
+            </label>
+            <label>Celular
+                <InputText class="form-control form-control-sm" @bind-Value="Form.Celular" type="tel" />
+                <ValidationMessage For="() => Form.Celular" />
+            </label>
+            </div>
+        </fieldset>
+
+        <fieldset disabled="@(Guardando || Consultando)">
+            <legend>Domicilio</legend>
+            <div class="fields">
+            <label>Domicilio
+                <InputText class="form-control form-control-sm" @bind-Value="Form.Domicilio" />
+                <ValidationMessage For="() => Form.Domicilio" />
+            </label>
+            <label>Ciudad
+                <InputText class="form-control form-control-sm" @bind-Value="Form.Ciudad" />
+                <ValidationMessage For="() => Form.Ciudad" />
+            </label>
+            <label>Provincia
+                <InputText class="form-control form-control-sm" @bind-Value="Form.Provincia" />
+                <ValidationMessage For="() => Form.Provincia" />
+            </label>
+            <label>Código postal
+                <InputText class="form-control form-control-sm" @bind-Value="Form.CodigoPostal" />
+                <ValidationMessage For="() => Form.CodigoPostal" />
+            </label>
+            </div>
+        </fieldset>
+
+        <fieldset disabled="@(Guardando || Consultando)">
+            <legend>Datos fiscales</legend>
+            <div class="fields">
+                <div>
+                    <label for="@_cuitId">CUIT</label>
+                    <div class="input-group input-group-sm">
+                        <input id="@_cuitId" class="form-control" value="@Form.CUIT" disabled="@DisableCUIT"
+                                   inputmode="numeric" @oninput="CambiarCuit" @onblur="ValidarCuit" />
+                        <button class="btn btn-outline-secondary afip-action" type="button" @onclick="ConsultarAfipV2" disabled="@DisableCUIT">
+                            <i class="bi bi-search" aria-hidden="true"></i> @(Consultando ? "Consultando…" : "Consultar AFIP")
+                        </button>
+                    </div>
+                    @if (!string.IsNullOrEmpty(CuitError))
+                    {
+                        <div class="validation-message" role="status">@CuitError</div>
+                    }
+                    <ValidationMessage For="() => Form.CUIT" />
+                    @if (AfipEstado is not null)
+                    {
+                        <div class="@(AfipError ? "validation-message" : "afip-status")" role="status">@AfipEstado</div>
+                    }
+                </div>
+                <label>Condición IVA @(DebeCondicionIva ? "(requerida)" : "")
+                    <InputSelect class="form-select form-select-sm" @bind-Value="Form.CondicionIVAId">
+                        <option value="">Seleccionar</option>
+                        @foreach (var cond in CondicionesIVA)
+                        {
+                            <option value="@cond.Id">@cond.Nombre</option>
+                        }
+                    </InputSelect>
+                    <ValidationMessage For="() => Form.CondicionIVAId" />
+                </label>
+            <label>Condición IIBB
+                <InputText class="form-control form-control-sm" @bind-Value="Form.CondicionIIBB" />
+                <ValidationMessage For="() => Form.CondicionIIBB" />
+            </label>
+            </div>
+        </fieldset>
+
+        <fieldset disabled="@(Guardando || Consultando)">
+            <legend>Observaciones</legend>
+            <label class="visually-hidden" for="@_observacionId">Observaciones</label>
+            <InputTextArea id="@_observacionId" rows="2" class="form-control form-control-sm" @bind-Value="Form.Observacion" />
+        </fieldset>
+        </div>
+
+        <footer class="editor-actions">
+            @if (ErrorFormulario is not null)
+            {
+                <div role="alert" class="validation-message w-100">@ErrorFormulario</div>
+            }
+            <button class="btn btn-sm btn-primary" type="submit" disabled="@(Guardando || Consultando || !PuedeEditar)">
+                <i class="bi bi-floppy2 me-1" aria-hidden="true"></i>@(Guardando ? "Guardando…" : "Guardar")
+            </button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" @onclick="CancelarV2" disabled="@(Guardando || Consultando)">Cancelar</button>
+        </footer>
+    </EditForm>
+    </div>
+}
+
+@code {
+    [CascadingParameter] private WorkspaceWindowState? OrigenAviso { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? Autorizacion { get; set; }
+    [Inject] private WorkspaceWindowService Avisos { get; set; } = default!;
+    private bool PuedeEditar { get; set; } = true;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Autorizacion is not null)
+            PuedeEditar = (await Autorizacion).User.HasClaim("Permiso", Id.HasValue ? "Personas.Editar" : "Personas.Crear");
+    }
+
+    private Task GuardarSiAutorizado() => PuedeEditar ? Guardar() : Task.CompletedTask;
+
+    private async Task CancelarV2()
+    {
+        if (WorkspaceGuard?.HasChanges?.Invoke() == true &&
+            !await Avisos.ConfirmAsync("Cambios pendientes", "¿Descartar los cambios de la persona?", origin: OrigenAviso))
+            return;
+        if (CerrarAlternativo.HasDelegate) await CerrarAlternativo.InvokeAsync();
+    }
+
+    [Parameter] public bool Native { get; set; }
+    private bool _anotherEditor;
+    private IDisposable? _lease;
+    private bool Consultando;
+    private string? AfipEstado;
+    private bool AfipError;
+    private readonly string _cuitId = "persona-cuit-" + Guid.NewGuid().ToString("N");
+    private readonly string _observacionId = "persona-observacion-" + Guid.NewGuid().ToString("N");
+
+    private void CambiarTipo() => OnTipoChanged(new ChangeEventArgs());
+    private void CambiarDni() => OnDniChanged(new ChangeEventArgs());
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Id is { } id && HostServices.GetService(typeof(IPersonaEditLease)) is IPersonaEditLease host)
+        {
+            _lease = host.TryAcquire(id);
+            if (_lease is null)
+            {
+                _anotherEditor = true;
+                return;
+            }
+        }
+        await base.OnInitializedAsync();
+        CatalogosWorkspace.ClasificacionesModificadas += RecargarClasificaciones;
+    }
+
+    private bool Cerrada;
+
+    private void RecargarClasificaciones() => _ = InvokeAsync(async () =>
+    {
+        if (Cerrada) return;
+        try
+        {
+            var actualizadas = await PersonaService.ObtenerClasificacionesAsync();
+            if (Cerrada) return;
+            var seleccion = Clasificaciones.FirstOrDefault(c => c.Id == Form.ClasificacionId);
+            if (seleccion is not null && actualizadas.All(c => c.Id != seleccion.Id)) actualizadas.Add(seleccion);
+            Clasificaciones = actualizadas;
+            StateHasChanged();
+        }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException or OperationCanceledException)
+        { /* Preserve the current selector and form if the catalog cannot be refreshed. */ }
+    });
+
+    public override void Dispose()
+    {
+        Cerrada = true;
+        CatalogosWorkspace.ClasificacionesModificadas -= RecargarClasificaciones;
+        _lease?.Dispose();
+        base.Dispose();
+    }
+
+    private void CambiarCuit(ChangeEventArgs args)
+    {
+        if (Form.Tipo == TipoPersona.Fisica)
+            HandleCuitInput(args);
+        else
+            FormatearCuitEnTiempoReal(args);
+        EditContext.NotifyFieldChanged(FieldIdentifier.Create(() => Form.CUIT));
+        AfipEstado = null;
+    }
+
+    private async Task ConsultarAfipV2()
+    {
+        if (Consultando || Guardando)
+            return;
+
+        var cuit = new string((Form.CUIT ?? "").Where(char.IsDigit).ToArray());
+        AfipError = true;
+        if (!EsCuitValido(cuit))
+        {
+            AfipEstado = "Ingresá un CUIT válido de 11 dígitos.";
+            return;
+        }
+
+        Consultando = true;
+        AfipEstado = null;
+        try
+        {
+            var usuarioId = await Interfaz.ObtenerUsuarioIdAsync();
+            if (usuarioId <= 0)
+            {
+                AfipEstado = "No se pudo identificar al usuario de la sesión.";
+                return;
+            }
+            var (datos, error) = await PersonaService.ConsultarConstanciaAsync(usuarioId, cuit);
+            if (datos is null)
+            {
+                AfipEstado = error ?? "AFIP no devolvió datos para este CUIT.";
+                return;
+            }
+            (AfipEstado, AfipError) = AplicarDatosAfip(datos);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            AfipEstado = "No se pudo interpretar la respuesta de AFIP.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            AfipEstado = "No se pudo consultar AFIP. Verificá la conexión o volvé a intentar.";
+        }
+        finally { Consultando = false; }
+    }
+}

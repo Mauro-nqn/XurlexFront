@@ -1,0 +1,225 @@
+﻿@namespace Xurlex.HybridUI.Economia
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@using Xurlex.HybridUI.Presupuestos
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<section class="p-3 d-flex flex-column h-100 gap-2">
+    <header class="d-flex justify-content-between border-bottom pb-2">
+        <h2 class="h5">Recibos</h2>
+        <PermisoView Permiso="@EconomiaApi.Confirmar"><PermisoView Permiso="Recibos.Crear"><PermisoView Permiso="Personas.Ver">
+            <button class="btn btn-sm btn-primary" @onclick="Nuevo">Nuevo recibo</button>
+        </PermisoView></PermisoView></PermisoView>
+    </header>
+    <form class="documento-filtros" @onsubmit="BuscarAsync" @onsubmit:preventDefault>
+        <label class="campo-buscar">Buscar <input class="form-control form-control-sm" placeholder="Número, cliente o identificación" maxlength="100" @bind="Texto" /></label>
+        <label>Desde <input class="form-control form-control-sm" type="date" @bind="Desde" /></label>
+        <label>Hasta <input class="form-control form-control-sm" type="date" @bind="Hasta" /></label>
+        <label>Estado <select class="form-select form-select-sm" @bind="Estado">
+                <option value="vigentes">Vigentes</option><option value="todos">Todos</option><option value="anulados">Anulados</option>
+            </select></label>
+        <label>Imput. <select class="form-select form-select-sm" @bind="Imputacion">
+                <option value="">Todas</option><option value="reservado">Reservado</option><option value="sin">Sin imputar</option>
+                <option value="parcial">Parcial</option><option value="imputado">Imputado</option>
+            </select></label>
+        <button class="btn btn-sm btn-outline-primary" type="submit" disabled="@Ocupado">Buscar</button>
+        <button class="btn btn-sm btn-outline-secondary" type="button" disabled="@Ocupado" @onclick="LimpiarFiltros">Limpiar</button>
+    </form>
+    @if (Error is not null) { <p class="alert alert-warning" role="alert">@Error</p> }
+    <div class="overflow-auto flex-grow-1">
+        <table class="table table-sm">
+            <thead class="table-light"><tr><th>Número</th><th>Fecha</th><th>Cliente</th><th class="text-end">Importe recibido</th><th class="text-end">Imputado</th><th class="text-end">Anticipo</th><th class="text-end">Disponible</th><th>Recibo</th><th>Imputación</th><th>Acciones</th></tr></thead>
+            <tbody>
+                @foreach (var r in Datos.Items)
+                { <tr @key="r.Id" class="@(SeleccionId == r.Id ? "table-active" : "")"
+                    @onclick="() => SeleccionId = r.Id">
+                    <th scope="row"><button type="button" class="btn btn-sm btn-link p-0" aria-pressed="@(SeleccionId == r.Id ? "true" : "false")" @onclick="() => SeleccionId = r.Id">#@r.Id</button></th>
+                    <td>@r.Fecha.ToString("dd/MM/yyyy")</td><td>@r.Cliente</td>
+                    <td class="text-end text-nowrap">@PresupuestosV2Api.Importe(r.Total)</td>
+                    <td class="text-end text-nowrap text-nowrap">@(r.Imputado is { } imputado ? PresupuestosV2Api.Importe(imputado) : "—")</td>
+                    <td class="text-end text-nowrap">@PresupuestosV2Api.Importe(r.Reservado)</td>
+                    <td class="text-end text-nowrap">@(r.Disponible is { } disponible ? PresupuestosV2Api.Importe(disponible) : "—")</td>
+                    <td><span class="badge @(r.Anulado ? "text-bg-secondary" : "text-bg-light")">@(r.Anulado ? "Anulado" : "Vigente")</span></td>
+                    <td>@r.EstadoImputacion</td>
+                    <td class="acciones-celda" @onclick:stopPropagation @ondblclick:stopPropagation @onpointerdown:stopPropagation @onfocusin:stopPropagation>
+                        <div class="acciones-fila">
+                            <button type="button" class="btn btn-sm btn-outline-primary" title="Ver" aria-label="Ver recibo #@r.Id"
+                                    @onclick="() => RecibosV2Route.Ver(Workspace, r.Id)"><i class="bi bi-card-text" aria-hidden="true"></i></button>
+                            @if (r.EsV2)
+                            {
+                                <button type="button" class="btn btn-sm btn-outline-secondary" title="Ver PDF" aria-label="Ver PDF de recibo #@r.Id"
+                                        disabled="@Descargando" @onclick="() => DescargarAsync(r.Id, false)"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i></button>
+                            }
+                            <button type="button" class="btn btn-sm btn-outline-secondary" title="Más acciones" aria-label="Más acciones de recibo #@r.Id"
+                                    aria-expanded="@(MenuId == r.Id ? "true" : "false")" @onclick="() => MenuId = MenuId == r.Id ? null : r.Id"><i class="bi bi-three-dots" aria-hidden="true"></i></button>
+                        </div>
+                    </td></tr>
+                @if (MenuId == r.Id)
+                {
+                    <tr class="acciones-detalle">
+                        <td colspan="10">
+                            <div class="acciones-fila d-flex justify-content-end" role="group" aria-label="Acciones adicionales de recibo #@r.Id">
+                                @if (r.EsV2)
+                                { <button class="btn btn-sm btn-outline-secondary" type="button" disabled="@Descargando" @onclick="() => DescargarAsync(r.Id, true)">Descargar PDF</button> }
+                                @if (r.EsV2 && r.SinCaja && !r.Anulado)
+                                {
+                                    <PermisoView Permiso="Recibos.Anular">
+                                        <button class="btn btn-sm btn-outline-danger" type="button" @onclick="() => PrepararAnulacion(r.Id)">Anular</button>
+                                    </PermisoView>
+                                }
+                                @if (r.PuedeImputar)
+                                {
+                                    <PermisoView Permiso="CuentasCorrientes.Editar">
+                                        <button class="btn btn-sm btn-outline-secondary" type="button" @onclick="() => AbrirAplicacion(r.Id)">Imputar recibo</button>
+                                    </PermisoView>
+                                }
+                            </div>
+                        </td>
+                    </tr>
+                }
+            }
+            </tbody>
+        </table>
+    </div>
+    @if (PorAnular is { } recibo)
+    {
+        <dialog @ref="DialogoAnulacion" class="border rounded p-3 shadow" aria-labelledby="titulo-anulacion" @onkeydown="CancelarConEscape"><fieldset disabled="@Ocupado">
+            <legend id="titulo-anulacion" class="h6">Anular recibo #@recibo</legend><p>@Datos.Items.FirstOrDefault(r => r.Id == recibo)?.Cliente · @Datos.Items.FirstOrDefault(r => r.Id == recibo)?.Fecha.ToString("dd/MM/yyyy") · @PresupuestosV2Api.Importe(Datos.Items.FirstOrDefault(r => r.Id == recibo)?.Total ?? 0)</p><p>Se compensará el crédito y se liberarán las imputaciones elegibles. El recibo se conservará en el historial.</p>
+            <label>Motivo <textarea class="form-control form-control-sm" maxlength="500" @bind="Motivo"></textarea></label>
+            <button class="btn btn-sm btn-outline-danger" @onclick="AnularAsync">Confirmar anulación</button>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="() => PorAnular = null">Cancelar</button>
+        </fieldset></dialog>
+    }
+    <footer class="d-flex gap-2">
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Pagina == 1)" @onclick="() => CargarAsync(Pagina-1)">Anterior</button>
+        <span>@Datos.Total registros · Página @Pagina</span>
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Datos.Total <= Pagina*25)" @onclick="() => CargarAsync(Pagina+1)">Siguiente</button>
+    </footer>
+</section>
+@code {
+    private int? Menu;
+    private int? MenuId;
+    private int? SeleccionId;
+    private readonly CancellationTokenSource Vida = new();
+    private PaginaRecibos Datos = new([], 0);
+    private bool Ocupado;
+    private string Texto = "", Estado = "vigentes", Imputacion = "";
+    private DateOnly? Desde, Hasta;
+    private (string Texto, string Estado, DateOnly? Desde, DateOnly? Hasta, string Imputacion) Filtro = ("", "vigentes", null, null, "");
+    private int Pagina = 1;
+    private string? Error;
+    protected override Task OnInitializedAsync() { Workspace.EconomiaModificada += ActualizarEconomia; return CargarAsync(1); }
+    private Task BuscarAsync() { Filtro = (Texto, Estado, Desde, Hasta, Imputacion); return CargarAsync(1); }
+    private void Nuevo() => RecibosV2Route.AbrirAlta(Workspace);
+    private void LimpiarFiltros()
+    {
+        Texto = ""; Estado = "vigentes"; Imputacion = "";
+        Desde = Hasta = null;
+        _ = CargarAsync(1);
+    }
+    private void AbrirAplicacion(int id) => AbrirImputacion(Workspace, id);
+    internal static void AbrirImputacion(WorkspaceWindowService workspace, int id) =>
+        workspace.Open(new("recibo-imputacion-v2", "aplicar-" + id, $"Imputar recibo #{id}", typeof(AplicarAnticipoFicha),
+            new Dictionary<string, object> { [nameof(AplicarAnticipoFicha.ReciboId)] = id }, InitialWidth: 1020));
+    private async Task CargarAsync(int pagina)
+    {
+        if (Ocupado || Vida.IsCancellationRequested) return;
+        Ocupado = true;
+        Error = null;
+        try { Datos = await new EconomiaApi(Sender).RecibosAsync(pagina, Filtro.Estado != "vigentes", Vida.Token, Filtro.Texto, Filtro.Desde, Filtro.Hasta, Filtro.Estado == "anulados", imputacion: Filtro.Imputacion); Pagina = pagina; }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException) { Error = "No se pudo consultar el listado."; }
+        finally { Ocupado = false; }
+    }
+    private int? PorAnular;
+    private ElementReference DialogoAnulacion;
+    private Guid ClavePresentada;
+    private IJSObjectReference? Dialogos;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (PorAnular is null || ClavePresentada == ClaveAnulacion) return;
+        ClavePresentada = ClaveAnulacion;
+        try
+        {
+            Dialogos ??= await JS.InvokeAsync<IJSObjectReference>("import", Vida.Token, "./_content/Xurlex.HybridUI/js/workspace-dialog.js");
+            await Dialogos.InvokeVoidAsync("mostrar", Vida.Token, DialogoAnulacion, false);
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (JSException)
+        {
+            PorAnular = null;
+            Error = "No se pudo abrir la confirmación.";
+            StateHasChanged();
+        }
+    }
+    private void CancelarConEscape(KeyboardEventArgs e) { if (e.Key == "Escape" && !Ocupado) PorAnular = null; }
+    private Guid ClaveAnulacion;
+    private string? Motivo;
+    private void PrepararAnulacion(int id)
+    {
+        PorAnular = id;
+        ClaveAnulacion = Guid.NewGuid();
+        Motivo = null;
+    }
+    private async Task AnularAsync()
+    {
+        if (Ocupado || PorAnular is not { } id || string.IsNullOrWhiteSpace(Motivo)) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            await new EconomiaApi(Sender).AnularAsync(id, ClaveAnulacion, Motivo, Vida.Token);
+            PorAnular = null;
+            Workspace.PublicarCambioEconomico();
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { return; }
+        catch (InvalidOperationException e) { Error = e.Message; return; }
+        catch (HttpRequestException e)
+        {
+            Error = e.StatusCode == System.Net.HttpStatusCode.Forbidden
+                ? "No tenés permiso para anular este recibo."
+                : "No se pudo confirmar la anulación. Si reintentás, conservá el motivo.";
+            return;
+        }
+        finally { Ocupado = false; }
+        await CargarAsync(Pagina);
+    }
+    private bool Descargando;
+    private async Task DescargarAsync(int id, bool descargar)
+    {
+        if (Descargando) return;
+        Descargando = true;
+        Error = null;
+        try
+        {
+            var bytes = await new EconomiaApi(Sender).PdfReciboAsync(id, Vida.Token);
+            if (descargar)
+                await JS.InvokeVoidAsync("downloadFromBytes", Vida.Token, Convert.ToBase64String(bytes), "application/pdf", $"Recibo_{id}.pdf");
+            else
+                FacturacionVisorPdf.Abrir(Workspace,$"recibo-{id}",$"Recibo_{id}.pdf",Convert.ToBase64String(bytes));
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or JSException)
+        { Error = "No se pudo descargar el PDF del recibo. Verificá los permisos y la disponibilidad del generador."; }
+        finally { Descargando = false; }
+    }
+    private void ActualizarEconomia() => _ = InvokeAsync(async () =>
+    {
+        if (Vida.IsCancellationRequested) return;
+        await CargarAsync(Pagina);
+        if (!Vida.IsCancellationRequested) StateHasChanged();
+    });
+    public async ValueTask DisposeAsync()
+    { Workspace.EconomiaModificada -= ActualizarEconomia;
+        Vida.Cancel();
+        Vida.Dispose();
+        if (Dialogos is null) return;
+        try { await Dialogos.DisposeAsync(); }
+        catch (JSDisconnectedException) { }
+    }
+}
+

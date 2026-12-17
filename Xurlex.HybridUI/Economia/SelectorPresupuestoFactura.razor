@@ -1,0 +1,166 @@
+@namespace Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Workspace
+@using Xurlex.HybridUI.Presupuestos
+@using IurixBlazor.Services.Http
+@using static Xurlex.HybridUI.Presupuestos.PresupuestosV2Api
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<section class="p-3 h-100 overflow-auto">
+@if (Ficha is null)
+{
+    <div class="d-flex gap-2 mb-2 align-items-end">
+        <label class="flex-grow-1">Número, cliente o presupuesto
+            <input class="form-control form-control-sm" maxlength="100" @bind="Texto" @bind:event="oninput"
+                   @onkeydown='e => e.Key == "Enter" ? Buscar(1) : Task.CompletedTask' />
+        </label>
+        <button class="btn btn-sm btn-primary" disabled="@Cargando" @onclick="() => Buscar(1)">Buscar</button>
+    </div>
+    @if (Cliente is not null) { <p>Cliente · @Cliente.NombreVisible</p> }
+    <table class="table table-sm align-middle small">
+        <thead><tr><th>Presupuesto</th><th>Cliente y gestión</th><th>Estado</th><th>Contrato</th><th>Facturado</th><th>Pendiente</th><th>Ajuste</th><th>Anticipos</th><th></th></tr></thead>
+        <tbody>
+        @foreach (var p in Datos.Items)
+        {
+            <tr><th>#@p.Id · @p.Nombre<br />@p.Fecha.ToString("dd/MM/yyyy")</th><td>@(p.Cliente.NombreVisible + p.Gestion)</td>
+                <td>@p.Estado</td><td>@Importe(p.Total)</td><td>@Importe(p.Facturado)</td><td>@Importe(p.Pendiente)</td>
+                <td>@(string.Join(", ", p.Partidas.Select(c => c.Variable).OfType<string>().Distinct())) @p.Actualizacion</td>
+                <td>@Importe(p.Anticipos)</td><td><button class="btn btn-sm btn-outline-primary" disabled="@Cargando" @onclick="() => Abrir(p.Id)">Seleccionar</button></td></tr>
+        }
+        </tbody>
+    </table>
+    <button class="btn btn-sm btn-outline-secondary" disabled="@(Cargando || Pagina <= 1)" @onclick="() => Buscar(Pagina-1)">Anterior</button>
+    <span>Página @Pagina</span>
+    <button class="btn btn-sm btn-outline-secondary" disabled="@(Cargando || !Datos.HayMas)" @onclick="() => Buscar(Pagina+1)">Siguiente</button>
+}
+else
+{
+    <h2 class="h6">Presupuesto #@Ficha.Id · @(Ficha.Cliente.NombreVisible + Ficha.Gestion)</h2>
+    <p>@Ficha.Estado · @Ficha.Actualizacion · Pendiente de facturar @Importe(Ficha.Pendiente)</p>
+    @if (Ficha.Actualizacion == "Cotización desactualizada")
+    {
+        <p class="small text-warning-emphasis">La selección conserva el valor registrado. Para cambiarlo, revisá la actualización en la ficha.</p>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="RevisarCotizacion">Revisar y actualizar</button>
+        <button class="btn btn-sm btn-link" @onclick="() => Workspace.Remove(Ventana)">Cancelar</button>
+    }
+    <div class="d-flex gap-2">
+        <button class="btn btn-sm btn-outline-primary" @onclick="Todo">Todo el saldo</button>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="Limpiar">Limpiar selección</button>
+        <button class="btn btn-sm btn-link" @onclick="() => PresupuestosV2Route.AbrirFicha(Workspace, Ficha.Id)">Ver presupuesto</button>
+    </div>
+    <table class="table table-sm align-middle small">
+        <thead><tr><th>Partida</th><th>Contrato</th><th>Facturada</th><th>Tramo pendiente</th><th>A facturar</th><th>Precio</th><th>IVA</th><th>Importe</th></tr></thead>
+        <tbody>
+        @foreach (var fila in Filas)
+        {
+            var c = fila.Dato;
+            <tr @key="fila"><th>#@c.Id @c.Descripcion
+                @if (c.Variable is not null) { <small class="d-block">@c.Variable · @Importe(c.Referencia ?? 0)</small> }
+                @if (c.Anticipo > 0) { <small class="d-block">Anticipo @Importe(c.Anticipo)</small> }
+                </th><td>@c.Contratada.ToString("N2", Cultura)</td><td>@c.Facturada.ToString("N2", Cultura)</td><td>@c.Pendiente.ToString("N2", Cultura)</td>
+                <td style="width:7rem"><input aria-label="Cantidad a facturar" class="form-control form-control-sm" inputmode="decimal" @bind="fila.Texto" @bind:event="oninput" /></td>
+                <td>@Importe(c.Precio)</td><td>@c.Iva %</td>
+                <td style="width:9rem">
+                @if (c.Variable is null && c.Iva == 0)
+                {
+                    <input class="form-control form-control-sm" aria-label="Importe exacto" inputmode="decimal" value="@fila.Total.ToString(Cultura)" @onchange="fila.PorImporte" />
+                }
+                else { @Importe(fila.Total) }
+                </td></tr>
+        }
+        </tbody>
+    </table>
+    <p>Selección <strong>@Importe(Total)</strong> · Resta @Importe(Ficha.Pendiente - Total)</p>
+    @if (Filas.Any(f => !f.Valida)) { <p class="text-danger">Revisá cantidades, saldo y redondeo. Los importes de partidas fijas deben equivaler a cantidades exactas de hasta dos decimales.</p> }
+    <button class="btn btn-primary" disabled="@(Cargando || Total <= 0 || Filas.Any(f => !f.Valida) || Filas.Count(f => f.Cantidad > 0) > 100)" @onclick="Aplicar">Cargar selección</button>
+    @if (PresupuestoId == 0) { <button class="btn btn-link" @onclick="Volver">Volver al listado</button> }
+}
+<p role="status" class="mt-2">@Estado</p>
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceWindowState Ventana { get; set; } = default!;
+    [Parameter] public int PresupuestoId { get; set; }
+    [Parameter] public ClientePresupuesto? Cliente { get; set; }
+    [Parameter] public SeleccionContrato? Anterior { get; set; }
+    [Parameter] public Func<SeleccionContrato,Task<bool>> Elegir { get; set; } = default!;
+    private readonly CancellationTokenSource Vida = new();
+    private PaginaFacturable Datos = new([],false);
+    private ContratoFacturable? Ficha;
+    private Fila[] Filas = [];
+    private string Texto = "", Estado = "";
+    private bool Cargando;
+    private int Pagina = 1;
+    private decimal Total => Filas.Sum(f => f.Total);
+    private sealed class Fila(PartidaFacturable dato)
+    {
+        internal PartidaFacturable Dato => dato;
+        internal string Texto = "";
+        private static decimal Numero(string? s) => decimal.TryParse(s, System.Globalization.NumberStyles.AllowDecimalPoint, Cultura, out var x) && x <= 100000000000000m ? x : -1;
+        internal decimal Cantidad => Texto == "" ? 0 : Numero(Texto);
+        internal decimal Total => Cantidad > 0 && Cantidad <= dato.Pendiente ? dato.Importe(Cantidad) : 0;
+        internal bool Valida => Cantidad == 0 || Cantidad > 0 && Cantidad <= dato.Pendiente && Cantidad == decimal.Round(Cantidad, Dato.Variable is null ? 2 : 12)
+            && Total > 0 && Total + dato.Importe(dato.Pendiente - Cantidad) == dato.Total;
+        internal void PorImporte(ChangeEventArgs e)
+        {
+            var valor = Numero(e.Value?.ToString());
+            var cant = decimal.Round(valor / dato.Precio,2);
+            Texto = valor >= 0 && cant <= dato.Pendiente && dato.Importe(cant) == valor ? cant.ToString(Cultura) : "—";
+        }
+    }
+    protected override Task OnInitializedAsync() => PresupuestoId > 0 ? Abrir(PresupuestoId) : Buscar(1);
+    private void Todo() { foreach (var f in Filas) f.Texto = f.Dato.Pendiente.ToString(Cultura); }
+    private void Limpiar() { foreach (var f in Filas) f.Texto = ""; }
+    private void Volver() { Ficha = null; Estado = ""; }
+    private Task Buscar(int pagina) => Ejecutar(async () =>
+    {
+        Datos = await new EconomiaApi(Sender).FacturablesAsync(Cliente?.Id,pagina,Texto,Vida.Token);
+        Pagina = pagina;
+        if (Datos.Items.Length == 0) Estado = "No hay presupuestos facturables para este filtro.";
+    });
+    private Task Abrir(int id) => Ejecutar(async () =>
+    {
+        var ficha = await new EconomiaApi(Sender).FacturableAsync(id,Vida.Token);
+        if (ficha.Pendiente <= 0 || Cliente is not null && ficha.Cliente.Id != Cliente.Id)
+            throw new InvalidOperationException("Ya no hay saldo disponible para este cliente.");
+        Ficha = ficha;
+        Filas = ficha.Partidas.Select(c => new Fila(c)).ToArray();
+        if (Anterior is null) Todo();
+        else if (Anterior.Ficha.Revision == ficha.Revision)
+        {
+            foreach (var f in Filas)
+                f.Texto = Anterior.Partidas.SingleOrDefault(t => t.PartidaId == f.Dato.Id && t.ReciboId == f.Dato.ReciboId)?.Cantidad.ToString(Cultura) ?? "";
+        }
+        else Estado = "El saldo cambió. Seleccioná nuevamente los tramos disponibles.";
+    });
+    private void RevisarCotizacion()
+    {
+        PresupuestosV2Route.AbrirFicha(Workspace,Ficha!.Id);
+        Workspace.Remove(Ventana);
+    }
+
+    private Task Aplicar() => Ejecutar(async () =>
+    {
+        if (Ficha?.Actualizacion == "Cotización desactualizada" &&
+            !await Workspace.ConfirmAsync("Presupuesto desactualizado","El comprobante usará los importes registrados en el presupuesto.",
+                "Facturar al valor registrado",origin:Ventana,destructive:false)) return;
+        var seleccion = new SeleccionContrato(Ficha!, Filas.Where(f => f.Cantidad > 0)
+            .Select(f => new TramoFacturable(f.Dato.Id, f.Dato.ReciboId, f.Cantidad)).ToArray());
+        if (await Elegir(seleccion)) Workspace.Remove(Ventana);
+        else Estado = "No se reemplazó la edición. Revisá el formulario de origen.";
+    });
+    private async Task Ejecutar(Func<Task> operacion)
+    {
+        if (Cargando) return;
+        Cargando = true;
+        Estado = "";
+        try { await operacion(); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (InvalidOperationException ex) { Estado = ex.Message; }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        { Estado = "No se pudo consultar el presupuesto."; }
+        finally { Cargando = false; }
+    }
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

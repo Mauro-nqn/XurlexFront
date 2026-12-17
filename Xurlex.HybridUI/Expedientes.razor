@@ -1,0 +1,132 @@
+@namespace Xurlex.HybridUI
+@using System.Net
+@inject IExpedientes Api
+@inject IJSRuntime Js
+
+<main>
+    <h1>Expedientes · prueba Hybrid</h1>
+    <button type="button" @onclick="ProbarJs">Probar JavaScript</button>
+    @if (mensajeJs is not null) { <output role="status">@mensajeJs</output> }
+    @if (error is not null) { <p role="alert">@error</p> }
+    @if (ocupado) { <p role="status">Consultando…</p> }
+    @if (autenticado && seleccion is null)
+    {
+        <GestionesToolbar @bind-Value="texto" OnSearch="Buscar" Busy="ocupado" />
+        <label>Tipo
+            <select @bind="tipo" @bind:after="Buscar" disabled="@ocupado">
+                <option value="">Todos</option><option>Judicial</option><option>Extrajudicial</option>
+            </select>
+        </label>
+        @if (gestiones is not null)
+        {
+            @if (gestiones.Items.Count == 0) { <p>Sin expedientes para esos filtros.</p> }
+            <ul>
+                @foreach (var item in gestiones.Items)
+                {
+                    <li><button disabled="@ocupado" @onclick="() => Abrir(item.Id)">@item.Titulo</button> @item.Proceso?.NumeroExpediente
+                        <GestionStatusBadge Value="@item.Proceso?.EstadoNombre" />
+                    </li>
+                }
+            </ul>
+            <GestionesPagination Page="gestiones.Page" PageSize="gestiones.PageSize" Total="gestiones.Total" Busy="ocupado"
+                                 OnPage="Listar" OnPageSize="CambiarTamano" />
+        }
+    }
+    else if (autenticado && seleccion is { } expediente)
+    {
+        <button type="button" disabled="@ocupado" @onclick="Volver">Volver al listado</button>
+        <h2>@expediente.Titulo</h2>
+        <p>@expediente.Proceso?.NumeroExpediente · @expediente.TipoGestion · @expediente.ResponsableNombre</p>
+        <h3>Movimientos</h3>
+        @if (movimientos is { } pagina)
+        {
+            @if (pagina.Items.Count == 0) { <p>Sin movimientos.</p> }
+            <ul>
+                @foreach (var movimiento in pagina.Items)
+                {
+                    <li><strong>@movimiento.Fecha.ToString("dd/MM/yyyy") · @movimiento.Titulo</strong>
+                        <div>@movimiento.Resumen</div>
+                        @if (movimiento.CantidadArchivos > 0) { <span>Adjuntos: @movimiento.CantidadArchivos</span> }
+                    </li>
+                }
+            </ul>
+            <GestionesPagination Page="pagina.Page" PageSize="pagina.PageSize" Total="pagina.Total" Busy="ocupado"
+                                 OnPage="CargarMovimientos" OnPageSize="CambiarTamanoMovimientos" />
+        }
+        else if (expediente.Proceso is null) { <p>El expediente no tiene proceso asociado.</p> }
+    }
+</main>
+
+@code {
+    private bool autenticado;
+    private bool ocupado;
+    private string? error;
+    private string? mensajeJs;
+    private string? texto;
+    private string? tipo;
+    private int pageSize = 25;
+    private int movementPageSize = 25;
+    private Pagina<Gestion>? gestiones;
+    private Gestion? seleccion;
+    private Pagina<Movimiento>? movimientos;
+
+    protected override Task OnInitializedAsync() => Ejecutar(async () =>
+    {
+        autenticado = await Api.VerificarSesionAsync();
+        if (autenticado)
+            gestiones = await Api.BuscarAsync(1, pageSize, tipo, texto);
+        else
+            error = "Iniciá sesión en Xurlex para consultar expedientes.";
+    });
+
+    private Task Buscar() => Listar(1);
+    private Task Listar(int page) => Ejecutar(async () =>
+        gestiones = await Api.BuscarAsync(page, pageSize, tipo, texto));
+    private Task CambiarTamano(int size) { pageSize = size; return Buscar(); }
+    private Task Abrir(int id) => Ejecutar(async () =>
+    {
+        seleccion = await Api.ObtenerAsync(id);
+        movimientos = null;
+        movementPageSize = 25;
+        await LeerMovimientos(1);
+    });
+    private void Volver() { seleccion = null; movimientos = null; error = null; }
+    private Task CargarMovimientos(int page) => Ejecutar(() => LeerMovimientos(page));
+    private Task CambiarTamanoMovimientos(int size) { movementPageSize = size; return CargarMovimientos(1); }
+    private async Task LeerMovimientos(int page)
+    {
+        if (seleccion?.Proceso is { Id: > 0 } proceso)
+            movimientos = await Api.MovimientosAsync(seleccion.TipoGestion, proceso.Id, page, movementPageSize);
+    }
+
+    private async Task Ejecutar(Func<Task> operacion)
+    {
+        if (ocupado) return;
+        ocupado = true;
+        error = null;
+        try { await operacion(); }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            autenticado = false;
+            gestiones = null;
+            seleccion = null;
+            movimientos = null;
+            error = "La sesión no es válida. Volvé a iniciar sesión.";
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden)
+        {
+            error = "La API denegó el acceso a esta consulta.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            error = "No se pudo completar la consulta. Verificá la conexión y que la API publique las rutas V2.";
+        }
+        finally { ocupado = false; }
+    }
+
+    private async Task ProbarJs()
+    {
+        try { mensajeJs = await Js.InvokeAsync<string>("xurlexHybrid.probar"); }
+        catch (JSException) { mensajeJs = "Falló la interoperabilidad JavaScript."; }
+    }
+}

@@ -1,4 +1,4 @@
-﻿    using IurixBlazor.Shared.Config;
+    using IurixBlazor.Shared.Config;
     using IurixBlazor.Shared.Dtos;
     using Microsoft.JSInterop;
     using System.Net;
@@ -163,9 +163,8 @@
             {
                 try
                 {
-                    var response = await _httpClient.GetAsync($"api/google/estado?usuarioId={usuarioId}");
-                    var json = await response.Content.ReadAsStringAsync();
-                    return JsonSerializer.Deserialize<GoogleAuthDto>(json);
+                    using var response = await _httpClient.GetAsync($"api/google/vinculacion?usuarioId={usuarioId}");
+                    return response.IsSuccessStatusCode ? await response.Content.ReadFromJsonAsync<GoogleAuthDto>() : null;
                 }
                 catch (Exception ex)
                 {

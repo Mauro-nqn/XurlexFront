@@ -1,4 +1,4 @@
-﻿using IurixBlazor.Services;
+using IurixBlazor.Services;
 using IurixBlazor.Shared.Config;
 using IurixBlazor.Shared.Dtos;
 using IurixBlazor.Shared.Enums;
@@ -64,7 +64,7 @@ using static Org.BouncyCastle.Math.EC.ECCurve;
             {
                 var estado = await UsuarioService.ObtenerEstadoGoogleAsync(usuario.Id);
                 GoogleEmail = estado?.Email;
-                GoogleVinculado = !string.IsNullOrWhiteSpace(estado?.RefreshToken); // criterio real de vinculación
+                GoogleVinculado = estado?.Linked == true; // criterio real de vinculación
             }
 
 
@@ -139,7 +139,7 @@ using static Org.BouncyCastle.Math.EC.ECCurve;
             var est = await UsuarioService.ObtenerEstadoGoogleAsync(userId);
             GoogleEmail = est?.Email;
             // Vinculado si tenemos refresh token (o access + refresh previo guardado)
-            GoogleVinculado = !string.IsNullOrWhiteSpace(est?.RefreshToken);
+            GoogleVinculado = est?.Linked == true;
 
             await JS.InvokeVoidAsync("mostrarToast", $"✅ Vinculado: {GoogleEmail}", "success");
             StateHasChanged();
@@ -221,7 +221,7 @@ using static Org.BouncyCastle.Math.EC.ECCurve;
 
         await JS.InvokeVoidAsync("console.log", $"Estado vinculacion google {estado}");
 
-        if (estado != null && !string.IsNullOrEmpty(estado.RefreshToken))
+        if (estado != null && estado.Linked)
         {
             // Mostrar confirmación con la cuenta actual vinculada
             var mensaje = $"Este usuario ya está vinculado a la cuenta de Google:\n\n📧 {estado.Email}\n\n¿Deseás vincular otra cuenta?";
@@ -281,7 +281,7 @@ using static Org.BouncyCastle.Math.EC.ECCurve;
     //            await Task.Delay(2000, ct);
 
     //            var est = await UsuarioService.ObtenerEstadoGoogleAsync(usuario.Id);
-    //            var vinculado = !string.IsNullOrWhiteSpace(est?.RefreshToken);
+    //            var vinculado = est?.Linked == true;
     //            if (vinculado)
     //            {
     //                GoogleVinculado = true;
@@ -389,7 +389,7 @@ using static Org.BouncyCastle.Math.EC.ECCurve;
             return;
         }
 
-        if (!string.IsNullOrEmpty(estado.RefreshToken))
+        if (estado.Linked)
         {
             var mensaje = !string.IsNullOrEmpty(estado.Email)
                 ? $"Google fue vinculado correctamente.\n📧 {estado.Email}"

@@ -1,10 +1,17 @@
-﻿@attribute [Authorize]
+@attribute [Authorize]
 
 @page "/agendacalendar"
 @inherits AgendaCalendarBase
 @layout AdminLayout
 
-<div id="agendaCalendar"></div>
+@if (AvisoAgenda is not null)
+{
+    <p class="small text-muted" role="status">@AvisoAgenda</p>
+}
+else
+{
+    <div id="agendaCalendar"></div>
+}
 
 <!-- Modal de evento -->
 @* <div class="modal fade" id="modalEventosDia" tabindex="-1" aria-labelledby="eventoModalLabel" aria-hidden="true">

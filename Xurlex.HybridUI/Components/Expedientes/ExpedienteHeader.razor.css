@@ -1,0 +1,12 @@
+.expediente-header { background: #fff; border: 1px solid #d9e1ea; border-radius: 6px 6px 0 0; padding: .35rem .7rem; min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr); }
+.back { display: inline-flex; align-items: center; gap: .4rem; color: #285682; font-size: .76rem; text-decoration: none; }
+.heading-row { display: flex; min-width: 0; flex-wrap: wrap; justify-content: space-between; gap: .4rem; align-items:center; }
+.identity { min-width:0; min-height:0; overflow:auto; padding-top:.25rem; }
+h1 { color: #20374f; font-size: 1.25rem; line-height: 1.4; font-weight: 650; margin: 0 0 .5rem; overflow-wrap: anywhere; }
+.metadata { overflow-wrap:anywhere; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; font-size: .76rem; color: #607084; }
+.metadata strong { color: #34465b; font-weight: 600; font-variant-numeric: tabular-nums; }
+.actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; min-width: 0; max-width:100%; }
+.actions a, .actions button { display: inline-flex; align-items: center; gap: .4rem; white-space: normal; background:#fff; text-decoration: none; border: 1px solid #bdcad8; border-radius: 4px; padding: .5rem .7rem; font-size: .78rem; color: #244e77; }
+.actions .primary { background: #244e77; color: white; border-color: #244e77; }
+a:focus-visible, button:focus-visible { outline: 2px solid #346caa; outline-offset: 2px; }
+@container (max-width:420px) { h1 { font-size: 1rem; } .metadata { gap: .4rem .7rem; } .actions a, .actions button { font-size: .74rem; padding: .3rem .4rem; } }

@@ -1,0 +1,22 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@using Xurlex.HybridUI.Economia
+@inject WorkspaceWindowService Workspace
+
+<CascadingAuthenticationState>
+    <button hidden id="otra-factura" @onclick="() => FacturacionV2Route.Nueva(Workspace)">Nueva</button>
+    <button hidden id="ver-contrato" @onclick="Panel">Contrato</button>
+    <button hidden id="prueba-listado" @onclick="() => FacturacionV2Route.Listado(Workspace)">Listado</button>
+    <button hidden id="prueba-ajustes" @onclick="AbrirAjustes">Ajustes</button>
+    <button hidden id="prueba-recibo" @onclick="AbrirRecibo">Recibo</button>
+    <WorkspaceHost />
+</CascadingAuthenticationState>
+
+@code {
+    private void AbrirAjustes() => Xurlex.HybridUI.AjustesVariables.AjustesVariablesV2Route.AbrirListado(Workspace);
+    private void AbrirRecibo() => Workspace.Open(new("recibo-nuevo-v2", "prueba", "Nuevo recibo", typeof(ReciboNuevo),
+        new Dictionary<string, object> { ["ClienteInicial"] = new Xurlex.HybridUI.Presupuestos.ClientePresupuesto(1, null, null, "Estudio del Sur SRL", null, null, null, null, null, null) },
+        AllowMultiple: true, InitialWidth: 940));
+    private void Panel() => Workspace.Open(new("prueba-presupuesto", "31", "Contrato de prueba",
+        typeof(FacturacionPresupuestoPanel), new Dictionary<string, object> { ["Id"] = 31 }));
+    protected override void OnInitialized() => FacturacionV2Route.Nueva(Workspace);
+}

@@ -1,0 +1,303 @@
+@namespace Xurlex.HybridUI.Workspace
+@using IurixBlazor.Services.Http
+@using IurixBlazor.Shared.Dtos
+@using IurixBlazor.Shared.Enums
+@using Xurlex.HybridUI.Components.DextraV2
+@using Xurlex.HybridUI.Roles
+@using System.Text.Json
+@using System.Text.Json.Nodes
+@implements IDisposable
+@inject IApiRequestSender Sender
+@inject IServiceProvider Services
+@inject WorkspaceWindowService Workspace
+@inject IJSRuntime JS
+
+<div class="usuario-ficha">
+    <h2 class="h6 mb-0">@(Id == 0 ? "Nuevo usuario" : UserData.NombreCompleto)</h2>
+    @if (Error is not null) { <div class="alert alert-danger" role="alert">@Error</div> }
+    @if (!Loaded)
+    {
+        @if (Error is null) { <p role="status">Cargando ficha…</p> }
+    }
+    else
+    {
+        <nav class="nav nav-tabs usuario-solapas" aria-label="Secciones de la ficha">
+            @foreach (var solapa in Id == 0 ? Solapas.Take(1) : Solapas)
+            {
+                <button type="button" class="nav-link @(Activa == solapa ? "active" : "")"
+                        aria-current="@(Activa == solapa ? "page" : null)" @onclick="() => Activa = solapa">@solapa</button>
+            }
+        </nav>
+        <section class="usuario-cuerpo" hidden="@(Activa != Solapas[0])" aria-label="Datos generales">
+        <EditForm id="@FormId" EditContext="Context" OnSubmit="SaveAsync">
+            <fieldset disabled="@(!Editing || Busy || !PuedeEditarDatos)">
+
+                <div class="row g-2">
+                <label class="col-sm-6 col-lg-4">Nombre<InputText class="form-control form-control-sm" @bind-Value="UserData.Nombre" /></label>
+                <label class="col-sm-6 col-lg-4">Apellido<InputText class="form-control form-control-sm" @bind-Value="UserData.Apellido" /></label>
+                <label class="col-sm-6 col-lg-4">DNI<InputText class="form-control form-control-sm" @bind-Value="UserData.DNI" /></label>
+                <label class="col-sm-6 col-lg-4">Matrícula<InputText class="form-control form-control-sm" @bind-Value="UserData.Matricula" /></label>
+                <label class="col-sm-6 col-lg-4">Matrícula 2<InputText class="form-control form-control-sm" @bind-Value="UserData.Matricula1" /></label>
+                <label class="col-sm-6 col-lg-4">Matrícula 3<InputText class="form-control form-control-sm" @bind-Value="UserData.Matricula2" /></label>
+                <label class="col-sm-6 col-lg-4">Matrícula 4<InputText class="form-control form-control-sm" @bind-Value="UserData.Matricula3" /></label>
+
+                </div>
+                <h3 class="h6 mt-3">Contacto</h3>
+                <div class="row g-2">
+                <label class="col-sm-6 col-lg-4">Correo<InputText class="form-control form-control-sm" type="email" @bind-Value="UserData.email" /></label>
+                <label class="col-sm-6 col-lg-4">Teléfono<InputText class="form-control form-control-sm" type="tel" @bind-Value="UserData.Telefono" /></label>
+                <label class="col-sm-6 col-lg-4">Celular<InputText class="form-control form-control-sm" type="tel" @bind-Value="UserData.Celular" /></label>
+
+                </div>
+                <h3 class="h6 mt-3">Datos fiscales</h3>
+                <div class="row g-2">
+                <label class="col-sm-6 col-lg-4">Razón social<InputText class="form-control form-control-sm" @bind-Value="UserData.RazonSocial" /></label>
+                <label class="col-sm-6 col-lg-4">CUIT<InputText class="form-control form-control-sm" @bind-Value="UserData.CUIT" /></label>
+                <label class="col-sm-6 col-lg-4">Ingresos brutos<InputText class="form-control form-control-sm" @bind-Value="UserData.IIBB" /></label>
+                <label class="col-sm-6 col-lg-4">Domicilio fiscal<InputText class="form-control form-control-sm" @bind-Value="UserData.DomicilioFiscal" /></label>
+                <label class="col-sm-6 col-lg-4">Provincia<InputText class="form-control form-control-sm" @bind-Value="UserData.Provincia" /></label>
+                <label class="col-sm-6 col-lg-4">Inicio de actividades<InputDate class="form-control form-control-sm" @bind-Value="UserData.InicioActividades" /></label>
+                <label class="col-sm-6 col-lg-4">Condición IVA<InputSelect class="form-select form-select-sm" @bind-Value="UserData.CondicionIvaId">
+                    <option value="">Seleccionar condición IVA</option>
+                    @foreach (var option in Taxes) { <option value="@option.Id">@option.Nombre</option> }
+                </InputSelect></label>
+                </div>
+                <h3 class="h6 mt-3">Datos de acceso</h3>
+                <div class="row g-2">
+                    <label class="col-sm-6 col-lg-4">Usuario<InputText class="form-control form-control-sm" readonly="@(Id != 0)" @bind-Value="UserData.NombreUsuario" /></label>
+                    @if (Editing)
+                    {
+                        <label class="col-sm-6 col-lg-4">Contraseña <InputText type="password" autocomplete="new-password" class="form-control form-control-sm" @bind-Value="UserData.Password" /></label>
+                    }
+                    <label class="col-sm-6 col-lg-4">Cargo<InputSelect class="form-select form-select-sm" @bind-Value="UserData.Cargo">
+                        @foreach (var cargo in Enum.GetValues<Cargo>()) { <option value="@cargo">@cargo</option> }
+                    </InputSelect></label>
+                    @if (Id == 0)
+                    {
+                    <label class="col-sm-6 col-lg-4">Rol<InputSelect class="form-select form-select-sm" @bind-Value="UserData.RolId">
+                        <option value="0">Seleccionar rol</option>
+                        @foreach (var role in Roles) { <option value="@role.Id" disabled="@(!role.Asignable)">@role.Nombre</option> }
+                    </InputSelect></label>
+                    }
+                </div>
+            </fieldset>
+        </EditForm>
+        </section>
+        @if (Id != 0)
+        {
+            <section class="usuario-acceso" hidden="@(Activa != Solapas[1])">
+                <UsuarioAccesoV2 @ref="Acceso" Id="Id" NombreUsuario="@UserData.NombreUsuario" BloquearEdicion="Busy"
+                                 Guardado="AccesoGuardado" EstadoCambiado="() => StateHasChanged()" />
+            </section>
+            <section class="usuario-cuerpo" hidden="@(Activa != Solapas[2])" aria-label="Dextra">
+                <AuthorizeView Policy="Usuarios.Editar" Context="sesionDextra">
+                    <Authorized><UsuarioV2Credenciales @ref="Dextra" Id="Id" Editing="true" Changed="Changed" /></Authorized>
+                    <NotAuthorized><UsuarioV2Credenciales Id="Id" Changed="Changed" /></NotAuthorized>
+                </AuthorizeView>
+            </section>
+            <section class="usuario-cuerpo" hidden="@(Activa != Solapas[3])" aria-label="Google Calendar">
+                <UsuarioV2Google Id="Id" />
+            </section>
+        }
+        <div class="usuario-pie d-flex flex-wrap gap-2 border-top pt-2" hidden="@(Activa != Solapas[0])">
+            @if (Editing)
+            {
+                @if (!PuedeEditarDatos) { <span class="text-warning-emphasis" role="status">El permiso de edición fue retirado.</span> }
+                <button class="btn btn-sm btn-primary" type="submit" form="@FormId" disabled="@(Busy || !PuedeEditarDatos)">Guardar</button>
+                <button class="btn btn-sm btn-outline-secondary" type="button" disabled="@Busy" @onclick="CancelAsync">Cancelar</button>
+            }
+            else
+            {
+                <AuthorizeView Policy="Usuarios.Editar"><button type="button" class="btn btn-sm btn-primary" disabled="@AccesoEnCurso" @onclick="() => Editing = true">Editar</button></AuthorizeView>
+                @if (Window is not null && Services.GetService(typeof(IUsuarioNativeWindow)) is IUsuarioNativeWindow native)
+                {
+                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@AccesoEnCurso" @onclick="() => OpenNativeAsync(native)">Abrir en ventana de Windows</button>
+                }
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="CerrarFichaAsync">Cerrar</button>
+                <AuthorizeView Policy="Usuarios.Eliminar"><button type="button" class="btn btn-sm btn-outline-danger ms-auto" disabled="@(Busy || AccesoEnCurso)" @onclick="DeleteAsync">Eliminar</button></AuthorizeView>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [Parameter] public bool Edit { get; set; }
+    [Parameter] public Guid EditRequest { get; set; }
+    [Parameter] public Func<Task>? Changed { get; set; }
+    [Parameter] public Func<Task>? NativeClose { get; set; }
+    [Parameter] public WorkspaceCloseGuard? Guard { get; set; }
+    [CascadingParameter] private WorkspaceWindowState? Window { get; set; }
+    private WorkspaceCloseGuard? CloseGuard => Guard ?? Window?.CloseGuard;
+    private readonly string FormId = $"usuario-v2-{Guid.NewGuid():N}";
+    private static readonly string[] Solapas = ["Datos generales", "Roles y permisos", "Dextra", "Google Calendar"];
+    private string Activa = Solapas[0];
+    private UsuarioV2Credenciales? Dextra;
+    private UsuarioAccesoV2? Acceso;
+    private bool AccesoEnCurso => Acceso?.HayCambios == true || Acceso?.Ocupado == true || Dextra?.HayBorrador == true || Dextra?.Ocupado == true;
+    private UsuarioDto UserData = new();
+    private EditContext Context = default!;
+    private UsuariosV2List.Role[] Roles = [];
+    private Tax[] Taxes = [];
+    private bool Editing, Loaded, Busy;
+    [CascadingParameter] private Task<AuthenticationState>? Autorizacion { get; set; }
+    private bool PuedeEditarDatos = true;
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Autorizacion is not null)
+            PuedeEditarDatos = (await Autorizacion).User.HasClaim("Permiso", Id == 0 ? "Usuarios.Crear" : "Usuarios.Editar");
+    }
+    private Guid PreviousEditRequest;
+    private bool CloseAfterEditing;
+    private string? Error;
+    private record Tax(int Id, string Nombre);
+    private UsuariosV2Api Api => new(Sender);
+
+    protected override async Task OnInitializedAsync()
+    {
+        Editing = Edit || Id == 0 || EditRequest != Guid.Empty;
+        CloseAfterEditing = Editing;
+        if (CloseGuard is { } guard)
+        {
+            guard.HasChanges = () => Editing && Loaded && Context.IsModified() || Acceso?.HayCambios == true || Dextra?.HayBorrador == true;
+            guard.Busy = () => Busy || Acceso?.Ocupado == true || Dextra?.Ocupado == true;
+        }
+        await LoadAsync();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (EditRequest == PreviousEditRequest) return;
+        PreviousEditRequest = EditRequest;
+        if (EditRequest != Guid.Empty && !Editing && !AccesoEnCurso)
+        {
+            Editing = true;
+            CloseAfterEditing = true;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        Error = null;
+        try
+        {
+            var roles = Api.ReadAsync<UsuariosV2List.Role[]>("api/usuarios/roles");
+            var taxes = Api.ReadAsync<Tax[]>("api/CondicionIva");
+            var user = Id == 0 ? Task.FromResult(new UsuarioDto()) : Api.ReadAsync<UsuarioDto>($"api/usuarios/{Id}");
+            await Task.WhenAll(roles, taxes, user);
+            Roles = await roles;
+            Taxes = await taxes;
+            UserData = await user;
+            UserData.Password = null;
+            Context = new EditContext(UserData);
+            Loaded = true;
+        }
+        catch (Exception ex) when (UsuariosV2Api.EsErrorDeCarga(ex)) { Error = "No se pudo cargar la ficha."; }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!Editing || !PuedeEditarDatos || Busy || Acceso?.Ocupado == true) return;
+        if (Id == 0 && (UserData.RolId <= 0 || string.IsNullOrWhiteSpace(UserData.NombreUsuario) || string.IsNullOrWhiteSpace(UserData.Password)))
+        {
+            Error = "Seleccioná un rol e ingresá usuario y contraseña para el alta.";
+            return;
+        }
+        if (UserData.CondicionIvaId is null or <= 0)
+        {
+            Error = "Seleccioná una condición IVA.";
+            return;
+        }
+        Busy = true;
+        Error = null;
+        try
+        {
+            if (Id == 0) await Api.WriteAsync(HttpMethod.Post, "api/usuarios", UserData);
+            else
+            {
+                var datos = JsonSerializer.SerializeToNode(UserData, new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
+                datos.Remove("rolId");
+                await Api.WriteAsync(HttpMethod.Patch, $"api/usuarios/{Id}", datos);
+            }
+            UserData.Password = null;
+            Context.MarkAsUnmodified();
+            if (Changed is not null) await Changed();
+            if (CloseAfterEditing && !TieneBorradorIndependiente) await CloseAsync();
+            else
+            {
+                Editing = false;
+                await LoadAsync();
+            }
+        }
+        catch (Exception ex) when (UsuariosV2Api.EsErrorDeCarga(ex)) { Error = (ex as HttpRequestException)?.StatusCode == System.Net.HttpStatusCode.Forbidden ? "No tenés permiso para guardar este usuario o asignar este rol." : "No se pudo guardar el usuario."; }
+        finally { Busy = false; }
+    }
+
+    private async Task CancelAsync()
+    {
+        if (Context.IsModified() && !await Workspace.ConfirmAsync("Cambios pendientes", "¿Descartar los cambios sin guardar?", "Descartar", origin: Window, destructive: true)) return;
+        Context.MarkAsUnmodified();
+        if (CloseAfterEditing && !TieneBorradorIndependiente) await CloseAsync();
+        else
+        {
+            Editing = false;
+            await LoadAsync();
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (AccesoEnCurso || Busy) return;
+        if (!await Workspace.ConfirmAsync("Confirmar eliminación", "¿Eliminar definitivamente este usuario?", "Confirmar", origin: Window, destructive: true)) return;
+        Busy = true;
+        try
+        {
+            await Api.WriteAsync(HttpMethod.Delete, $"api/usuarios/{Id}");
+            if (Changed is not null) await Changed();
+            await CloseAsync();
+        }
+        catch (Exception ex) when (UsuariosV2Api.EsErrorDeCarga(ex)) { Error = "No se pudo eliminar el usuario. Comprobá los permisos y las dependencias."; }
+        finally { Busy = false; }
+    }
+
+    private async Task OpenNativeAsync(IUsuarioNativeWindow native)
+    {
+        if (AccesoEnCurso || Busy) return;
+        try { await native.OpenAsync(Id, false, Changed ?? (() => Task.CompletedTask)); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            Error = "No se pudo abrir la ventana de Windows.";
+        }
+    }
+
+    private async Task AccesoGuardado(int rolId)
+    {
+        UserData.RolId = rolId;
+        if (Changed is not null) await Changed();
+    }
+
+    private bool TieneBorradorIndependiente => Acceso?.HayCambios == true || Dextra?.HayBorrador == true;
+ 
+    private async Task CerrarFichaAsync()
+    {
+        if (CloseGuard?.Busy?.Invoke() == true) return;
+        if (TieneBorradorIndependiente && !await Workspace.ConfirmAsync("Cambios pendientes", "¿Descartar los cambios pendientes de la ficha?", "Descartar", origin: Window, destructive: true)) return;
+        await CloseAsync();
+    }
+
+    private Task CloseAsync()
+    {
+        Editing = false;
+        Busy = false;
+        if (NativeClose is not null) return NativeClose();
+        if (Window is not null) Workspace.Remove(Window);
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        if (CloseGuard is not { } guard) return;
+        guard.HasChanges = null;
+        guard.Busy = null;
+    }
+}

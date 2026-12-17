@@ -1,0 +1,66 @@
+@namespace Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Workspace
+
+<section class="p-3 h-100 overflow-auto">
+    <p>@Estado</p>
+    @if (IdentidadConfirmada) { <p>La identidad de la serie y el código de autorización coinciden.</p> }
+    @if (Error is not null) { <pre class="text-wrap" role="status">@Error</pre> }
+    <table class="table table-sm">
+        <thead class="table-light sticky-top"><tr><th>Dato fiscal</th>@if (!SoloArchivo) { <th>ARCA</th> }<th>@(SoloArchivo ? "Archivo fiscal local" : "Xurlex")</th></tr></thead>
+        <tbody>
+            @foreach (var campo in Arca.Keys.Union(Local.Keys).Order())
+            { <tr><th scope="row">@Etiqueta(campo)</th>@if (!SoloArchivo) { <td>@Mostrar(campo, Arca)</td> }<td>@Mostrar(campo, Local)</td></tr> }
+            @if (AsociadosArca.Length > 0 || AsociadosLocal.Length > 0)
+            { <tr><th scope="row">Comprobantes asociados</th>@if (!SoloArchivo) { <td>@string.Join(" · ", AsociadosArca)</td> }<td>@string.Join(" · ", AsociadosLocal)</td></tr> }
+        </tbody>
+    </table>
+</section>
+
+@code {
+    [Parameter] public Dictionary<string, string> Arca { get; set; } = [];
+    [Parameter] public Dictionary<string, string> Local { get; set; } = [];
+    [Parameter] public string Estado { get; set; } = "";
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public bool SoloArchivo { get; set; }
+    [Parameter] public bool IdentidadConfirmada { get; set; }
+    [Parameter] public string[] AsociadosArca { get; set; } = [];
+    [Parameter] public string[] AsociadosLocal { get; set; } = [];
+
+    public static void Abrir(WorkspaceWindowService workspace, string numero, Dictionary<string, string>? arca,
+        Dictionary<string, string>? local, string estado, string? error, bool identidadConfirmada,
+        string[]? asociadosArca, string[]? asociadosLocal, bool soloArchivo = false) =>
+        workspace.Open(new("facturacion-verificacion-detalle", Guid.NewGuid().ToString(), $"Verificación {numero}",
+            typeof(VerificacionArcaDetalle), new Dictionary<string, object>
+            {
+                [nameof(Arca)] = arca ?? [], [nameof(Local)] = local ?? [], [nameof(Estado)] = estado,
+                [nameof(Error)] = error!, [nameof(SoloArchivo)] = soloArchivo, [nameof(IdentidadConfirmada)] = identidadConfirmada,
+                [nameof(AsociadosArca)] = asociadosArca ?? [], [nameof(AsociadosLocal)] = asociadosLocal ?? []
+            }, InitialWidth: 800));
+
+    private static string Etiqueta(string campo) => campo switch
+    {
+        "CbteFch" => "Fecha de emisión", "CodAutorizacion" => "Código de autorización", "FchVto" => "Vencimiento de la autorización",
+        "DocTipo" => "Tipo de documento", "DocNro" => "Número de documento", "CondicionIVAReceptorId" => "Condición frente al IVA",
+        "Concepto" => "Concepto fiscal", "FchServDesde" => "Servicios desde", "FchServHasta" => "Servicios hasta",
+        "FchVtoPago" => "Vencimiento del pago", "MonId" => "Moneda", "MonCotiz" => "Cotización",
+        "ImpTotal" => "Total", "ImpNeto" => "Neto", "ImpIVA" => "IVA", "ImpTrib" => "Tributos",
+        "ImpTotConc" => "No gravado", "ImpOpEx" => "Exento", "EmisionTipo" => "Modalidad de autorización", _ => campo
+    };
+
+    private static string Mostrar(string campo, Dictionary<string, string> datos)
+    {
+        if (!datos.TryGetValue(campo, out var valor)) return "Sin datos";
+        if ((campo == "CbteFch" || campo.StartsWith("Fch", StringComparison.Ordinal)) &&
+            DateOnly.TryParseExact(valor, "yyyyMMdd", out var fecha)) return fecha.ToString("dd/MM/yyyy");
+        if (campo.StartsWith("Imp", StringComparison.Ordinal) && decimal.TryParse(valor,
+            System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var importe))
+            return importe.ToString("N2", System.Globalization.CultureInfo.GetCultureInfo("es-AR"));
+        return (campo, valor) switch
+        {
+            ("DocTipo", "80") => "CUIT", ("DocTipo", "96") => "DNI",
+            ("Concepto", "1") => "Productos", ("Concepto", "2") => "Servicios", ("Concepto", "3") => "Productos y servicios",
+            ("CondicionIVAReceptorId", "1") => "Responsable inscripto", ("CondicionIVAReceptorId", "5") => "Consumidor final",
+            ("CondicionIVAReceptorId", "6") => "Monotributista", _ => valor
+        };
+    }
+}

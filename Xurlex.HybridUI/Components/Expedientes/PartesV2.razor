@@ -1,0 +1,120 @@
+@using Xurlex.HybridUI.Workspace
+@inject WorkspaceWindowService WorkspaceAvisos
+@namespace IurixBlazor.Components.Expedientes
+@using IurixBlazor.Components.Ui
+@using IurixBlazor.Services
+@using IurixBlazor.Services.Http
+@inject ParteProcesoService PartesService
+@inject CaracterIntervencionService CaracterService
+@inject IApiRequestSender Sender
+@inject IJSRuntime JS
+@inject GestionesWorkspace Gestiones
+<section class="partes-panel">
+    <header><h2>Partes del proceso</h2>
+        <PermisoView Permiso="@Permisos.Gestiones.Editar">
+            <button type="button" disabled="@Busy" @onclick="OpenAdd"><i class="bi bi-plus-lg" aria-hidden="true"></i> Agregar parte</button>
+        </PermisoView>
+    </header>
+    @if (Error != null) { <InlineError Message="@Error" OnRetry="Load" /> }
+    @if (Loading) { <LoadingSkeleton Rows="4" Label="Cargando partes…" /> }
+    else if (Parts.Count == 0)
+    { <EmptyState Title="Sin partes registradas" Description="@(Tipo == "Judicial" ? "Este proceso judicial no tiene partes cargadas." : "Este proceso extrajudicial admite partes, pero no tiene relaciones cargadas.")" /> }
+    else
+    {
+        <div role="table" aria-label="Partes del proceso">
+            <div class="part-row headings" role="row"><span role="columnheader">Carácter</span><span role="columnheader">Persona</span><span role="columnheader">Acciones</span></div>
+            @foreach (var part in Parts)
+            { <div @key="part.Id" class="part-row" role="row"><span class="character" role="cell">@part.NombreCaracter</span><span role="cell">@part.NombrePersona</span><div class="actions" role="cell"><button type="button" @onclick="() => ViewPerson(part.PersonaId)">Ver persona</button><PermisoView Permiso="@Permisos.Gestiones.Editar"><button type="button" class="remove" disabled="@Busy" @onclick="() => Remove(part)">Quitar</button></PermisoView></div></div> }
+        </div>
+    }
+    @if (PersonLoading) { <p role="status" class="note">Cargando persona…</p> }
+    @if (Person != null)
+    { <section class="person"><header><h3>@(!string.IsNullOrWhiteSpace(Person.RazonSocial) ? Person.RazonSocial : $"{Person.Apellido} {Person.Nombre}")</h3><button type="button" @onclick="() => Person = null" aria-label="Cerrar detalle de persona">Cerrar</button></header><dl>
+        @if (!string.IsNullOrWhiteSpace(Person.DNI)) { <dt>DNI</dt><dd>@Person.DNI</dd> }
+        @if (!string.IsNullOrWhiteSpace(Person.CUIT)) { <dt>CUIT</dt><dd>@Person.CUIT</dd> }
+        @if (!string.IsNullOrWhiteSpace(Person.Email)) { <dt>Email</dt><dd>@Person.Email</dd> }
+        @if (!string.IsNullOrWhiteSpace(Person.Telefono)) { <dt>Teléfono</dt><dd>@Person.Telefono</dd> }
+        @if (!string.IsNullOrWhiteSpace(Person.Celular)) { <dt>Celular</dt><dd>@Person.Celular</dd> }
+        @if (!string.IsNullOrWhiteSpace(Person.Domicilio)) { <dt>Domicilio</dt><dd>@Person.Domicilio</dd> }
+        </dl></section> }
+    @if (Adding)
+    { <section class="add-panel"><h3>Agregar parte</h3>
+        <form @onsubmit="SearchPeople" @onsubmit:preventDefault><label for="part-person-search">Buscar persona existente</label><div class="search"><input id="part-person-search" type="search" @bind="Search" @bind:event="oninput" /><button type="submit" disabled="@Busy">Buscar</button></div></form>
+        <label for="part-person">Persona</label><select id="part-person" @bind="PersonId"><option value="">Seleccionar persona</option>@foreach (var p in People) { <option value="@p.Id">@(!string.IsNullOrWhiteSpace(p.RazonSocial) ? p.RazonSocial : $"{p.Apellido} {p.Nombre}")</option> }</select>
+        <p class="note">Se muestran hasta 20 resultados. Usá la búsqueda para acotar la selección.</p>
+        <label for="part-character">Carácter de intervención</label><select id="part-character" @bind="CharacterId"><option value="">Seleccionar carácter</option>@foreach (var c in Characters) { <option value="@c.Id">@c.Nombre</option> }</select>
+        <div class="add-actions"><button type="button" disabled="@(Busy || !PersonId.HasValue || !CharacterId.HasValue)" @onclick="Add">Agregar</button><button type="button" disabled="@Busy" @onclick="() => Adding = false">Cancelar</button></div>
+    </section> }
+</section>
+@code {
+    [CascadingParameter] private WorkspaceWindowState? OrigenAviso { get; set; }
+    [Parameter] public string Tipo { get; set; } = "";
+    [Parameter] public int ProcesoId { get; set; }
+    private List<ParteProcesoDto> Parts = new();
+    private List<PersonaDto> People = new();
+    private List<CaracterIntervencionDto> Characters = new();
+    private PersonaDto? Person;
+    private bool Loading, Busy, Adding, PersonLoading;
+    private string? Error, Search;
+    private int? PersonId, CharacterId;
+    private int Version, PersonVersion;
+    protected override Task OnParametersSetAsync() => Load();
+    private async Task Load()
+    {
+        var version = ++Version;
+        Loading = true; Error = null; Person = null; ++PersonVersion;
+        try
+        {
+            var parts = Tipo == "Judicial" ? await PartesService.ObtenerPorProcesoJudicialAsync(ProcesoId) : await PartesService.ObtenerPorProcesoExtrajudicialAsync(ProcesoId);
+            if (version == Version) Parts = parts;
+        }
+        catch (Exception) { if (version == Version) Error = "No se pudieron cargar las partes. Revisá la conexión y la sesión."; }
+        finally { if (version == Version) Loading = false; }
+    }
+    private async Task ViewPerson(int id)
+    {
+        var version = ++PersonVersion; PersonLoading = true; Person = null; Error = null;
+        try
+        {
+            var person = await new MovimientoContextoV2Service(Sender).GetAsync<PersonaDto>($"api/persona/{id}");
+            if (version != PersonVersion) return;
+            Person = person; if (person == null) Error = "La persona ya no está disponible.";
+        }
+        catch (Exception) { if (version == PersonVersion) Error = "No se pudo cargar la persona."; }
+        finally { if (version == PersonVersion) PersonLoading = false; }
+    }
+    private async Task OpenAdd()
+    {
+        Adding = true;
+        try { Characters = await CaracterService.ObtenerTodosAsync(); await SearchPeople(); }
+        catch (Exception) { Error = "No se pudo cargar el catálogo de caracteres."; }
+    }
+    private async Task SearchPeople()
+    {
+        Busy = true; Error = null; PersonId = null;
+        try { People = (await new MovimientoContextoV2Service(Sender).GetAsync<PagedResultDto<PersonaDto>>($"api/persona/paginado?page=1&pageSize=20&busqueda={Uri.EscapeDataString(Search?.Trim() ?? "")}"))?.Items ?? new(); }
+        catch (Exception) { Error = "No se pudieron buscar las personas."; }
+        finally { Busy = false; }
+    }
+    private async Task Add()
+    {
+        if (Busy || !PersonId.HasValue || !CharacterId.HasValue || !await Gestiones.PuedeAsync(Permisos.Gestiones.Editar)) return;
+        Busy = true; Error = null;
+        try
+        {
+            await PartesService.CrearAsync(new CrearParteProcesoDto { ProcesoJudicialId = Tipo == "Judicial" ? ProcesoId : null, ProcesoExtrajudicialId = Tipo == "Extrajudicial" ? ProcesoId : null, PersonaId = PersonId.Value, CaracterIntervencionId = CharacterId.Value });
+            Adding = false; PersonId = CharacterId = null; await Load();
+        }
+        catch (Exception) { Error = "No se pudo agregar la parte. Verificá la selección y la sesión."; }
+        finally { Busy = false; }
+    }
+    private async Task Remove(ParteProcesoDto part)
+    {
+        if (Busy || !await Gestiones.PuedeAsync(Permisos.Gestiones.Editar) ||
+            !await WorkspaceAvisos.ConfirmAsync("Confirmar eliminación", $"¿Quitar a {part.NombrePersona} de las partes de este proceso?", "Confirmar", origin: OrigenAviso, destructive: true)) return;
+        Busy = true; Error = null;
+        try { await PartesService.EliminarAsync(part.Id); await Load(); }
+        catch (Exception) { Error = "No se pudo quitar la parte."; }
+        finally { Busy = false; }
+    }
+}

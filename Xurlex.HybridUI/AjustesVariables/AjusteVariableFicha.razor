@@ -1,0 +1,188 @@
+@namespace Xurlex.HybridUI.AjustesVariables
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<section class="d-flex flex-column h-100 overflow-auto gap-2 p-3">
+    <h2 class="h5 mb-0">@(Id == 0 ? "Nueva variable" : Actual is { } v ? $"{v.Clave} · {v.Nombre}" : "Variable")</h2>
+    @if (Error is not null) { <p class="alert alert-warning mb-0" role="alert">@Error</p> }
+    @if (Id == 0)
+    {
+        <PermisoView Permiso="@AjustesApi.Administrar"><PermisoView Permiso="@AjustesApi.Publicar">
+            <fieldset class="d-grid gap-2" disabled="@Ocupado">
+                <label>Clave <input class="form-control form-control-sm" maxlength="50" @bind="Clave" /></label>
+                <label>Nombre <input class="form-control form-control-sm" maxlength="200" @bind="Nombre" /></label>
+                <label>Valor inicial <EntradaDecimalArgentina @bind-Texto="ValorTexto" /></label>
+                <div><button class="btn btn-sm btn-primary" @onclick="CrearAsync">Guardar variable</button></div>
+            </fieldset>
+        </PermisoView></PermisoView>
+    }
+    else if (Actual is { } registro)
+    {
+        <p class="mb-0">Valor vigente <strong>@AjustesApi.Valor(registro.ValorActual)</strong> · @AjustesApi.Fecha(registro.Vigencia) · @(registro.Activa ? "Activa" : "Inactiva")</p>
+        <div class="d-flex gap-2">
+            <PermisoView Permiso="@AjustesApi.Administrar">
+                <button class="btn btn-sm btn-outline-secondary" @onclick='() => Modo = "editar"'>Editar datos y estado</button>
+                @if (registro.PuedeEliminar)
+                { <button class="btn btn-sm btn-outline-danger" disabled="@Ocupado" @onclick="EliminarAsync">Eliminar</button> }
+            </PermisoView>
+            <PermisoView Permiso="@AjustesApi.Publicar">
+                @if (registro.Activa)
+                { <button class="btn btn-sm btn-outline-secondary" @onclick='() => Modo = "publicar"'>Publicar valor</button> }
+            </PermisoView>
+        </div>
+        @if (Modo == "editar")
+        {
+        <PermisoView Permiso="@AjustesApi.Administrar">
+            <fieldset class="d-flex gap-2 align-items-end border-bottom pb-2" disabled="@Ocupado">
+                <label class="flex-grow-1">Nombre <input class="form-control form-control-sm" maxlength="200" @bind="Nombre" /></label>
+                <label><input type="checkbox" class="form-check-input" @bind="Activa" /> Activa</label>
+                <button class="btn btn-sm btn-outline-primary" @onclick="GuardarMetadataAsync">Guardar datos</button>
+            </fieldset>
+        </PermisoView>
+        }
+        @if (Modo == "publicar")
+        {
+        <PermisoView Permiso="@AjustesApi.Publicar">
+            <fieldset class="d-flex gap-2 align-items-end" disabled="@(Ocupado || !registro.Activa)">
+                <label>Nuevo valor <EntradaDecimalArgentina @bind-Texto="ValorTexto" /></label>
+                <label>Motivo <input class="form-control form-control-sm" maxlength="500" @bind="Motivo" /></label>
+                <button class="btn btn-sm btn-primary" @onclick="PublicarAsync">Publicar valor</button>
+            </fieldset>
+        </PermisoView>
+        }
+        <h3 class="h6 mt-2 mb-0">Historial</h3>
+        <table class="table table-sm mb-0">
+            <thead><tr><th scope="col">Vigente desde</th><th scope="col" class="text-end">Valor</th><th>Usuario</th><th>Motivo</th></tr></thead>
+            <tbody>
+                @foreach (var h in Historial)
+                { <tr @key="h.Id"><td>@AjustesApi.Fecha(h.VigenteDesdeUtc)</td><td class="text-end">@AjustesApi.Valor(h.Valor)</td><td>@(h.Usuario ?? "—")</td><td>@(h.Motivo ?? "—")</td></tr> }
+            </tbody>
+        </table>
+        <div class="d-flex gap-2">
+            <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Pagina == 1)" @onclick="() => CargarHistorialAsync(Pagina - 1)">Anterior</button>
+            <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Historial.Length < 25)" @onclick="() => CargarHistorialAsync(Pagina + 1)">Siguiente</button>
+            <button class="btn btn-sm btn-outline-secondary ms-auto" disabled="@Ocupado" @onclick="RecargarAsync">Recargar</button>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    public sealed record SolicitudModo(Guid Id, string Vista);
+    [Parameter] public SolicitudModo? Accion { get; set; }
+    private Guid UltimaAccion;
+    private string Modo = "";
+    protected override void OnParametersSet()
+    {
+        if (Accion is not { } comando || comando.Id == UltimaAccion) return;
+        UltimaAccion = comando.Id;
+        Modo = comando.Vista;
+    }
+    [Parameter] public Func<Task>? Refrescar { get; set; }
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private readonly CancellationTokenSource Vida = new();
+    private AjustesApi Api => new(Sender);
+    private VariableAjuste? Actual;
+    private VigenciaVariable[] Historial = [];
+    private int Pagina = 1;
+    private string Clave = "", Nombre = "";
+    private bool Activa, Ocupado;
+    private string Motivo = "";
+    private string ValorTexto = "";
+    private static readonly System.Globalization.CultureInfo Argentina = System.Globalization.CultureInfo.GetCultureInfo("es-AR");
+    private bool LeerValor(out decimal valor)
+    {
+        valor = 0;
+        var texto = ValorTexto.Trim();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(texto, @"\A(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)(?:,[0-9]{1,6})?\z"))
+            return false;
+        return decimal.TryParse(texto, System.Globalization.NumberStyles.AllowDecimalPoint |
+            System.Globalization.NumberStyles.AllowThousands, Argentina, out valor) && valor > 0;
+    }
+    private string? Error;
+    protected override async Task OnInitializedAsync()
+    {
+        if (Ventana is not null)
+        {
+            Ventana.CloseGuard.Busy = () => Ocupado;
+            Ventana.CloseGuard.HasChanges = () => Id == 0 ? Clave.Length > 0 || Nombre.Length > 0 || ValorTexto.Length != 0 :
+                Actual is { } v && (Nombre != v.Nombre || Activa != v.Activa || !LeerValor(out var valor) || valor != v.ValorActual);
+        }
+        if (Id != 0) await RecargarAsync();
+    }
+    private async Task LeerAsync(bool conservarValor = false)
+    {
+        Actual = await Api.ObtenerAsync(Id, Vida.Token);
+        Nombre = Actual.Nombre;
+        Activa = Actual.Activa;
+        if (!conservarValor) ValorTexto = Actual.ValorActual.ToString("0.######", Argentina);
+        Historial = await Api.HistorialAsync(Id, 1, Vida.Token);
+        Pagina = 1;
+    }
+    private Task RecargarAsync() => EjecutarAsync(() => LeerAsync());
+    private Task CargarHistorialAsync(int pagina) => EjecutarAsync(async () =>
+    {
+        var filas = await Api.HistorialAsync(Id, pagina, Vida.Token);
+        if (filas.Length > 0) { Historial = filas; Pagina = pagina; }
+    });
+    private Task CrearAsync() => EjecutarAsync(async () =>
+    {
+        if (!LeerValor(out var valor)) { Error = "Ingresá un valor positivo con coma y hasta seis decimales."; return; }
+        await Api.GuardarAsync(0, new { Clave, Nombre, ValorActual = valor }, Vida.Token);
+        if (Refrescar is not null) await Refrescar();
+        if (Ventana is not null) Workspace.Remove(Ventana);
+    });
+    private async Task GuardarMetadataAsync()
+    {
+        if (Actual is not { } dato || Ocupado) return;
+        var advertir = dato.Activa && !Activa && dato.ContratosPendientes > 0;
+        if (advertir && !await Workspace.ConfirmAsync("Desactivar variable",
+            $"La variable tiene {dato.ContratosPendientes} presupuestos pendientes vinculados. Se conservarán sus referencias.",
+            "Desactivar", origin: Ventana, destructive: true)) return;
+        await GuardarAsync(new { Nombre, Activa, Revision = dato.Revision, ConfirmarDesactivacion = advertir }, conservarValor: true);
+    }
+
+    private async Task EliminarAsync()
+    {
+        if (Actual is not { PuedeEliminar: true, Revision: { } revision } || Ocupado ||
+            !await Workspace.ConfirmAsync("Eliminar variable", "Se eliminará del catálogo. Sus publicaciones quedarán registradas en auditoría.",
+                "Eliminar", origin: Ventana, destructive: true)) return;
+        await EjecutarAsync(async () =>
+        {
+            await Api.EliminarAsync(Id, revision, Vida.Token);
+            if (Refrescar is not null) await Refrescar();
+            if (Ventana is not null) Workspace.Remove(Ventana);
+        });
+    }
+    private async Task PublicarAsync()
+    {
+        if (Ocupado) return;
+        if (!LeerValor(out var valor)) { Error = "Ingresá un valor positivo con coma y hasta seis decimales."; return; }
+        if (valor == Actual?.ValorActual) return;
+        if (await Workspace.ConfirmAsync("Publicar cotización", $"El valor {AjustesApi.Valor(valor)} entrará en vigor ahora.",
+            "Publicar", origin: Ventana, destructive: false))
+            await GuardarAsync(new { ValorActual = valor, Revision = Actual?.Revision, Motivo });
+    }
+    private Task GuardarAsync(object datos, bool conservarValor = false) => EjecutarAsync(async () =>
+    {
+        await Api.GuardarAsync(Id, datos, Vida.Token);
+        await LeerAsync(conservarValor);
+        if (Refrescar is not null) await Refrescar();
+        Workspace.Informar("Variable guardada.", Ventana);
+    });
+    private async Task EjecutarAsync(Func<Task> accion)
+    {
+        if (Ocupado) return;
+        Ocupado = true;
+        Error = null;
+        try { await accion(); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (InvalidOperationException e) { Error = e.Message; }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException) { Error = "No se pudo completar la operación sobre la variable."; }
+        finally { Ocupado = false; }
+    }
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

@@ -1,4 +1,4 @@
-﻿namespace IurixBlazor.Shared.Helpers
+namespace IurixBlazor.Shared.Helpers
 {
     public record PermisoDef(string Codigo, string Descripcion, string Modulo);
 
@@ -43,6 +43,11 @@
         new("Domicilios.Crear",     "Crear Domicilios",                 "Domicilios"),
         new("Domicilios.Editar",    "Editar Domicilios",                "Domicilios"),
         new("Domicilios.Eliminar",  "Eliminar Domicilios",              "Domicilios"),
+
+        new("Agenda.Ver", "Ver agenda", "Agenda"),
+        new("Agenda.Crear", "Crear eventos", "Agenda"),
+        new("Agenda.Editar", "Editar eventos", "Agenda"),
+        new("Agenda.Eliminar", "Eliminar eventos", "Agenda"),
 
         // GESTIONES
         new("Gestiones.Ver",      "Ver gestiones",                  "Gestiones"),

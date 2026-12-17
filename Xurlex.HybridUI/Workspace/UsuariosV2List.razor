@@ -1,0 +1,115 @@
+@namespace Xurlex.HybridUI.Workspace
+@implements IDisposable
+@using IurixBlazor.Services.Http
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+
+<div class="p-3">
+    <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
+        <form class="d-flex flex-wrap gap-2 align-items-end" @onsubmit="SearchAsync" @onsubmit:preventDefault>
+            <label class="small">Nombre, usuario o correo<input class="form-control form-control-sm" @bind="Term" /></label>
+            <label class="small">Rol
+                <select class="form-select form-select-sm" @bind="RoleId">
+                    <option value="">Todos</option>
+                    @foreach (var role in Roles) { <option value="@role.Id">@role.Nombre</option> }
+                </select>
+            </label>
+            <label class="small">Orden
+                <select class="form-select form-select-sm" @bind="Order">
+                    <option value="">Apellido</option><option value="usuario">Usuario</option><option value="correo">Correo</option>
+                </select>
+            </label>
+            <button class="btn btn-sm btn-outline-primary" disabled="@Busy">Buscar</button>
+        </form>
+        <AuthorizeView Policy="Usuarios.Crear">
+            <button class="btn btn-sm btn-primary ms-auto" @onclick="() => Open(0, true)">Nuevo usuario</button>
+        </AuthorizeView>
+    </div>
+    @if (Error is not null) { <div class="alert alert-danger" role="alert">@Error</div> }
+    @if (Busy) { <p role="status">Cargando usuarios…</p> }
+    <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle">
+            <thead><tr><th>Nombre</th><th>Usuario</th><th>Correo</th><th>Rol</th><th>Dextra</th><th>Acciones</th></tr></thead>
+            <tbody>
+                @foreach (var item in Result.Items)
+                {
+                    <tr @key="item.Id">
+                        <td>@item.Apellido, @item.Nombre</td><td>@item.NombreUsuario</td><td>@item.Email</td><td>@item.RolNombre</td>
+                        <td>@(item.TieneDextra ? "Configurado" : "Sin configurar")</td>
+                        <td class="text-nowrap">
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="() => Open(item.Id, false, item.NombreUsuario)">Consultar</button>
+                            <AuthorizeView Policy="Usuarios.Editar">
+                                <button class="btn btn-sm btn-outline-primary" @onclick="() => Open(item.Id, true, item.NombreUsuario)">Editar</button>
+                            </AuthorizeView>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <div class="d-flex gap-2 align-items-center">
+        <span class="small me-auto">@Result.Total usuarios · Página @Result.Pagina</span>
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Busy || Result.Pagina <= 1)" @onclick="() => LoadAsync(Result.Pagina - 1)">Anterior</button>
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Busy || Result.Pagina * 25 >= Result.Total)" @onclick="() => LoadAsync(Result.Pagina + 1)">Siguiente</button>
+    </div>
+</div>
+
+@code {
+    internal record Role(int Id, string Nombre, bool Asignable);
+    private record Row(int Id, string Nombre, string Apellido, string NombreUsuario, string Email, string RolNombre, bool TieneDextra);
+    private record Page(Row[] Items, int Total, int Pagina);
+    private Page Result = new([], 0, 1);
+    private Role[] Roles = [];
+    private string Term = "", Order = "", AppliedTerm = "", AppliedOrder = "";
+    private int? RoleId, AppliedRole;
+    private bool Busy, Disposed;
+    private string? Error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync(1);
+        try { Roles = await new UsuariosV2Api(Sender).ReadAsync<Role[]>("api/usuarios/roles"); }
+        catch (Exception ex) when (UsuariosV2Api.EsErrorDeCarga(ex)) { Error ??= "No se pudieron cargar los roles."; }
+    }
+
+    private Task SearchAsync()
+    {
+        (AppliedTerm, AppliedOrder, AppliedRole) = (Term, Order, RoleId);
+        return LoadAsync(1);
+    }
+
+    private async Task LoadAsync(int page)
+    {
+        if (Disposed || Busy) return;
+        Busy = true;
+        Error = null;
+        try
+        {
+            Result = await new UsuariosV2Api(Sender).ReadAsync<Page>(
+                $"api/usuarios/paginado?pagina={page}&buscar={Uri.EscapeDataString(AppliedTerm)}&orden={AppliedOrder}&rolId={AppliedRole}");
+        }
+        catch (Exception ex) when (UsuariosV2Api.EsErrorDeCarga(ex)) { Error = "No se pudo cargar el listado."; }
+        finally { Busy = false; }
+    }
+
+    private void Open(int id, bool edit, string? name = null)
+    {
+        var request = edit ? Guid.NewGuid() : Guid.Empty;
+        var window = Workspace.Open(new("usuario-ficha", id.ToString(), name ?? "Nuevo usuario",
+            typeof(UsuarioV2Ficha), new Dictionary<string, object>
+            {
+                [nameof(UsuarioV2Ficha.Id)] = id,
+                [nameof(UsuarioV2Ficha.EditRequest)] = request,
+                [nameof(UsuarioV2Ficha.Changed)] = (Func<Task>)RefreshAsync
+            }, AllowMultiple: id == 0));
+        if (edit && !Equals(window.Parameters[nameof(UsuarioV2Ficha.EditRequest)], request))
+            Workspace.UpdateParameters(window, nameof(UsuarioV2Ficha.EditRequest), request);
+    }
+
+    private Task RefreshAsync() => Disposed ? Task.CompletedTask : InvokeAsync(async () =>
+    {
+        await LoadAsync(Result.Pagina);
+        if (!Disposed) StateHasChanged();
+    });
+    public void Dispose() => Disposed = true;
+}

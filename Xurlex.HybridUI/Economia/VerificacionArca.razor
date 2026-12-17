@@ -1,0 +1,385 @@
+@namespace Xurlex.HybridUI.Economia
+@using System.Net.Http.Json
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<section class="p-2 d-flex flex-column gap-2 h-100 overflow-hidden">
+    <form class="d-flex flex-wrap align-items-end gap-2" @onsubmit="ConsultarAsync" @onsubmit:preventDefault>
+        <label>Profesional
+            <select class="form-select form-select-sm" @bind="Emisor" @bind:after="CambiarAmbiente" disabled="@Ocupado">
+                <option value="0">Seleccioná</option>
+                @foreach (var e in Catalogo.Emisores) { <option value="@e.Id">@e.Nombre · @e.Cuit</option> }
+            </select>
+        </label>
+        <label>Ambiente
+            <select class="form-select form-select-sm" @bind="Ambiente" @bind:after="CambiarAmbiente" disabled="@(Ocupado || SoloConsulta)">
+                <option value="Homologacion">Homologación</option>
+                <PermisoView Permiso="Roles.Editar"><option value="Produccion">Producción · consulta</option></PermisoView>
+            </select>
+        </label>
+        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="DiagnosticarAsync" disabled="@(Ocupado || Emisor == 0)">Consultar puntos en ARCA</button>
+        <label>Origen del punto
+            <select class="form-select form-select-sm" @bind="Fuente" @bind:after="CambiarFuente" disabled="@Ocupado">
+                <option value="Local">Local · habilitación sin verificar</option>
+                <option value="Arca">Catálogo ARCA</option>
+                <option value="Manual">Ingreso manual</option>
+            </select>
+        </label>
+        <label>Punto de venta
+            @if (Fuente == "Manual")
+            { <input class="form-control form-control-sm" type="number" min="1" max="99999" @bind="Punto" @bind:after="Invalidar" disabled="@Ocupado" /> }
+            else
+            {
+                <select class="form-select form-select-sm" @bind="Punto" @bind:after="Invalidar" disabled="@Ocupado">
+                    <option value="0">Seleccioná</option>
+                    @if (Fuente == "Arca")
+                    {
+                        @foreach (var punto in Diagnostico?.Catalogo?.Puntos ?? [])
+                        { <option value="@punto.Numero">@punto.Numero.ToString("D4") · @EstadoPunto(punto)</option> }
+                    }
+                    else
+                    {
+                        @foreach (var punto in Catalogo.Puntos.Where(p => p.Numero > 0).DistinctBy(p => p.Numero))
+                        { <option value="@punto.Numero">@punto.Numero.ToString("D4") · @punto.Nombre</option> }
+                    }
+                </select>
+            }
+        </label>
+        <label>Tipo WSFE
+            <select class="form-select form-select-sm" @bind="Tipo" @bind:after="Invalidar" disabled="@Ocupado">
+                <option value="0">Seleccioná</option>
+                @foreach (var t in Catalogo.Tipos.DistinctBy(t => t.Codigo))
+                { <option value="@t.Codigo">@t.Nombre (@t.Codigo)</option> }
+            </select>
+        </label>
+        <label>Consulta
+            <select class="form-select form-select-sm" @bind="Modalidad" @bind:after="Invalidar" disabled="@Ocupado">
+                <option value="Individual">Comprobante individual</option>
+                <option value="Rango">Rango personalizado</option>
+                <option value="Serie">Serie completa</option>
+            </select>
+        </label>
+        @if (Modalidad != "Serie")
+        { <label>@(Modalidad == "Individual" ? "Número" : "Desde") <input class="form-control form-control-sm" type="number" min="1" @bind="Desde" @bind:after="Invalidar" disabled="@Ocupado" /></label> }
+        @if (Modalidad == "Rango")
+        { <label>Hasta <input class="form-control form-control-sm" type="number" min="1" @bind="Hasta" @bind:after="Invalidar" disabled="@Ocupado" /></label> }
+        <button class="btn btn-sm btn-primary" disabled="@(Ocupado || Emisor == 0 || Punto == 0 || Tipo == 0)">Consultar</button>
+        @if (Ocupado) { <button class="btn btn-sm btn-outline-secondary" type="button" @onclick="Cancelar">Cancelar</button> }
+    </form>
+    @if (Diagnostico is { } diagnostico)
+    {
+        <details open>
+            <summary>@ResumenDiagnostico(diagnostico)</summary>
+            <p class="small mb-1">CUIT @diagnostico.Catalogo?.Cuit · Certificado hasta @diagnostico.CertificadoHastaUtc?.ToString("dd/MM/yyyy")
+                · Ticket hasta @diagnostico.TicketVenceUtc?.ToLocalTime().ToString("dd/MM/yyyy HH:mm")</p>
+            <p class="small mb-1">WSAA @diagnostico.Wsaa · WSFE @diagnostico.Wsfe</p>
+            @foreach (var aviso in (diagnostico.Catalogo?.Errores ?? []).Concat(diagnostico.Catalogo?.Eventos ?? []))
+            { <p class="small mb-1">@aviso.Codigo · @aviso.Texto</p> }
+        </details>
+    }
+    @if (Diagnostico?.Catalogo?.XmlSanitizado is { } xmlPuntos)
+    {
+        <button type="button" class="btn btn-sm btn-outline-secondary align-self-start"
+                @onclick="() => VerificacionArcaDetalle.Abrir(Workspace, Ambiente, null, null, ResumenDiagnostico(Diagnostico), xmlPuntos, false, null, null)">Ver respuesta sanitizada</button>
+    }
+    @if (Filas.Count > 0)
+    {
+        <div class="small">
+            Coincidencias @Filas.Count(f => f.Estado == "Coincidente") · Faltantes en Xurlex @Filas.Count(f => f.Estado == "Existe en ARCA, falta en Xurlex")
+            · Diferencias @Filas.Count(f => f.Estado == "Diferencias") · Errores @Filas.Count(f => f.Estado == "Error de consulta")
+        </div>
+        @if (!SoloConsulta)
+        {
+            <PermisoView Permiso="Roles.Editar">
+                <button class="btn btn-sm btn-outline-primary align-self-start" disabled="@(Ocupado || Seleccionadas.Count == 0)"
+                        @onclick="ImportarSeleccionAsync">Importar selección (@Seleccionadas.Count)</button>
+            </PermisoView>
+        }
+    }
+    @if (Ultimo is { } ultimo) { <p class="small mb-0">Último autorizado por ARCA @ultimo · @Filas.Count resultados</p> }
+    @if (Mensaje is not null) { <p role="status" class="small mb-0">@Mensaje</p> }
+    <label>Estado
+        <select class="form-select form-select-sm w-auto" @bind="Estado">
+            <option value="">Todos</option>
+            @foreach (var estado in Filas.Select(f => f.Estado).Distinct()) { <option>@estado</option> }
+        </select>
+    </label>
+    <div class="overflow-auto flex-grow-1">
+        <table class="table table-sm align-middle">
+            <thead class="sticky-top table-light"><tr><th>Importar</th><th>Número</th><th>Fecha</th><th>Receptor</th><th>Documento</th><th>Total ARCA</th><th>Total local</th><th>Estado</th><th>Origen</th><th>CAE</th><th>Acciones</th></tr></thead>
+            <tbody>
+                @foreach (var fila in Filas.Where(f => Estado == "" || f.Estado == Estado))
+                {
+                    <tr @key="fila.Numero">
+                        <td>
+                            @if (!SoloConsulta && fila.Importable)
+                            {
+                                <PermisoView Permiso="Roles.Editar">
+                                    <input type="checkbox" aria-label="@($"Seleccionar {fila.Numero}")" checked="@Seleccionadas.Contains(fila.Numero)"
+                                           disabled="@Ocupado" @onchange="e => Seleccionar(fila.Numero, e)" />
+                                </PermisoView>
+                            }
+                        </td>
+                        <th scope="row">@Consultada?.Punto.ToString("D4")-@fila.Numero.ToString("D8")</th>
+                        <td>@FechaVisible(fila)</td><td>@fila.Receptor</td><td>@Documento(fila)</td>
+                        <td class="text-end">@Importe(fila.Datos)</td><td class="text-end">@Importe(fila.DatosLocales)</td>
+                        <td>@fila.Estado</td><td>@(fila.Origen ?? (fila.Datos is not null ? "ARCA" : "—"))</td>
+                        <td>@Valor(fila, "CodAutorizacion")</td>
+                        <td>
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="() => VerDiferencias(fila)">Detalle</button>
+                            @if (fila.FacturaId is { } id)
+                            { <button class="btn btn-sm btn-outline-secondary" @onclick="() => FacturacionV2Route.Ver(Workspace, id)">Ver local</button> }
+                            @if (fila.Operacion is { } idOperacion)
+                            { <button class="btn btn-sm btn-outline-secondary" @onclick="() => FacturacionHomologacionListado.Abrir(Workspace, idOperacion)">Ver intento</button> }
+                            @if (!SoloConsulta && fila.Importable)
+                            {
+                                <PermisoView Permiso="Roles.Editar">
+                                    <button class="btn btn-sm btn-outline-primary" disabled="@Ocupado" @onclick="() => ImportarAsync(fila)">Importar</button>
+                                </PermisoView>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
+
+@code {
+    [Parameter] public int EmisorConsulta { get; set; }
+    private bool SoloConsulta => EmisorConsulta > 0;
+    [Parameter] public string? CuitInicial { get; set; }
+    [Parameter] public string? AmbienteInicial { get; set; }
+    [Parameter] public int PuntoInicial { get; set; }
+    [Parameter] public int TipoInicial { get; set; }
+    [Parameter] public long NumeroInicial { get; set; }
+
+    public static void AbrirArchivo(WorkspaceWindowService workspace, string ambiente, string cuit, int punto, int tipo, long numero) =>
+        workspace.Open(new("verificacion-arca-archivo", $"{ambiente}/{cuit}/{punto}/{tipo}/{numero}", "Verificación ARCA",
+            typeof(VerificacionArca), new Dictionary<string, object>
+            {
+                [nameof(AmbienteInicial)] = ambiente, [nameof(CuitInicial)] = cuit, [nameof(PuntoInicial)] = punto,
+                [nameof(TipoInicial)] = tipo, [nameof(NumeroInicial)] = numero
+            }, InitialWidth: 1000));
+
+    private const string Ruta = "api/facturacion-v2/verificacion";
+    private readonly CancellationTokenSource Vida = new();
+    private CancellationTokenSource? Lote;
+    private sealed record EmisorOpcion(int Id, string Nombre, string Cuit);
+    private sealed record PuntoOpcion(int Numero, string Nombre);
+    private sealed record TipoOpcion(int Codigo, string Nombre);
+    private sealed record Opciones(EmisorOpcion[] Emisores, PuntoOpcion[] Puntos, TipoOpcion[] Tipos);
+    private sealed record Seleccion(int Emisor, string Ambiente, int Punto, int Tipo, long Desde, long Hasta, bool Confirmado = false, string? AutorizacionEsperada = null);
+    private sealed record Campos(Dictionary<string, string> Valores, string[] Asociados);
+    private sealed record Fila(long Numero, string Estado, string? Origen, string[] Diferencias, string[] Faltantes,
+        string? Error, Campos? Datos, int? FacturaId, Guid? Operacion, bool Importable, Campos? DatosLocales, string? Receptor, bool IdentidadConfirmada);
+    private sealed record Resultados(long Ultimo, bool ArchivoDisponible, Fila[] Items);
+    private sealed record Fallo(string? Error);
+    private sealed record Importado(Campos Datos);
+    private sealed record Plan(long Ultimo, long[] FueraDeRango);
+    private sealed record Aviso(string Codigo, string Texto);
+    private sealed record PuntoRemoto(int Numero, string Modalidad, bool Bloqueado, DateOnly? Baja);
+    private sealed record CatalogoRemoto(string Cuit, string Estado, PuntoRemoto[] Puntos, Aviso[] Errores, Aviso[] Eventos, string? XmlSanitizado);
+    private sealed record DiagnosticoPuntos(CatalogoRemoto? Catalogo, string Wsaa, string Wsfe, DateTime? CertificadoHastaUtc, DateTime? TicketVenceUtc);
+    private DiagnosticoPuntos? Diagnostico;
+    private readonly HashSet<long> Seleccionadas = [];
+    private string Fuente = "Local", Modalidad = "Individual";
+    private Opciones Catalogo = new([], [], []);
+    private readonly List<Fila> Filas = [];
+    private Seleccion? Consultada;
+    private int Emisor, Punto, Tipo;
+    private long Desde = 1;
+    private long? Hasta, Ultimo;
+    private string Ambiente = "Homologacion", Estado = "";
+    private string? Mensaje;
+    private bool Ocupado;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            using var r = await Sender.SendAsync(HttpMethod.Get, Ruta + "/opciones", cancellationToken: Vida.Token);
+            r.EnsureSuccessStatusCode();
+            Catalogo = await r.Content.ReadFromJsonAsync<Opciones>(cancellationToken: Vida.Token) ?? Catalogo;
+            if (SoloConsulta)
+            {
+                Ambiente = "Produccion";
+                Emisor = Catalogo.Emisores.Any(e => e.Id == EmisorConsulta) ? EmisorConsulta : 0;
+                Fuente = "Arca";
+            }
+            else if (CuitInicial is not null)
+            {
+                Emisor = Catalogo.Emisores.FirstOrDefault(e => e.Cuit.Replace("-", "").Trim() == CuitInicial)?.Id ?? 0;
+                Ambiente = AmbienteInicial ?? "Homologacion"; Fuente = "Manual"; Punto = PuntoInicial; Tipo = TipoInicial; Desde = NumeroInicial;
+            }
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (HttpRequestException) { Mensaje = "No se pudieron cargar los parámetros de verificación."; }
+    }
+
+    private async Task ConsultarAsync()
+    {
+        if (Ocupado) return;
+        var fin = Modalidad == "Rango" ? Hasta ?? Desde : Desde;
+        if (Modalidad != "Serie" && (Desde < 1 || fin < Desde || fin > 99999999))
+        { Mensaje = "Ingresá un rango de numeración válido."; return; }
+        var seleccion = new Seleccion(Emisor, Ambiente, Punto, Tipo, Desde, fin);
+        Invalidar();
+        Consultada = seleccion;
+        Ocupado = true;
+        using var lote = CancellationTokenSource.CreateLinkedTokenSource(Vida.Token);
+        Lote = lote;
+        try
+        {
+            using var r = await Sender.SendAsync(HttpMethod.Post, Ruta + "/serie",
+                JsonContent.Create(seleccion with { Desde = 1, Hasta = 1 }), lote.Token);
+            if (!r.IsSuccessStatusCode) throw new HttpRequestException(await LeerErrorAsync(r, lote.Token));
+            var plan = await r.Content.ReadFromJsonAsync<Plan>(cancellationToken: lote.Token)
+                ?? throw new HttpRequestException("ARCA no confirmó la serie.");
+            Ultimo = plan.Ultimo;
+            var total = Modalidad == "Serie" ? plan.Ultimo + plan.FueraDeRango.Length : fin - Desde + 1;
+            async Task Cargar(long inicio, long cierre)
+            {
+                Mensaje = $"Consultando {Filas.Count} de {total}…";
+                await InvokeAsync(StateHasChanged);
+                var resultado = await ConsultarLoteAsync(seleccion with { Desde = inicio, Hasta = cierre }, lote.Token);
+                Filas.AddRange(resultado.Items);
+                Mensaje = resultado.ArchivoDisponible ? null : "La importación requiere la migración del archivo fiscal.";
+            }
+            var primerNumero = Modalidad == "Serie" ? 1 : Desde;
+            var ultimoNumero = Modalidad == "Serie" ? plan.Ultimo : fin;
+            for (var inicio = primerNumero; inicio <= ultimoNumero; inicio += 5)
+                await Cargar(inicio, Math.Min(inicio + 4, ultimoNumero));
+            if (Modalidad == "Serie")
+                foreach (var extra in plan.FueraDeRango) await Cargar(extra, extra);
+        }
+        catch (OperationCanceledException) when (lote.IsCancellationRequested) { Mensaje = "Consulta cancelada. Se conservan los resultados recibidos."; }
+        catch (HttpRequestException e) { Mensaje = e.Message; }
+        finally { Lote = null; Ocupado = false; }
+    }
+
+    private void Invalidar()
+    {
+        Consultada = null;
+        Filas.Clear();
+        Seleccionadas.Clear();
+        Estado = "";
+        Mensaje = null;
+        Ultimo = null;
+    }
+
+    private void CambiarFuente() { Punto = 0; Invalidar(); }
+    private void CambiarAmbiente() { Diagnostico = null; CambiarFuente(); }
+
+    private async Task DiagnosticarAsync()
+    {
+        if (Ocupado) return;
+        Ocupado = true;
+        try
+        {
+            using var r = await Sender.SendAsync(HttpMethod.Get, $"{Ruta}/puntos?emisor={Emisor}&ambiente={Ambiente}", cancellationToken: Vida.Token);
+            if (!r.IsSuccessStatusCode) { Mensaje = await LeerErrorAsync(r, Vida.Token); return; }
+            Diagnostico = await r.Content.ReadFromJsonAsync<DiagnosticoPuntos>(cancellationToken: Vida.Token);
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (HttpRequestException) { Mensaje = "No se pudo consultar el catálogo remoto."; }
+        finally { Ocupado = false; }
+    }
+
+    private static string EstadoPunto(PuntoRemoto p) => p.Baja.HasValue ? "Dado de baja" : p.Bloqueado ? "Bloqueado" : p.Modalidad;
+    private static string ResumenDiagnostico(DiagnosticoPuntos d) => d.Catalogo?.Estado switch
+    {
+        "SinResultados602" => "ARCA no informó puntos de venta (602)",
+        "Error" => "ARCA devolvió un error al consultar los puntos",
+        _ => $"Puntos informados por ARCA: {d.Catalogo?.Puntos.Length ?? 0}"
+    };
+    private static string? Valor(Fila fila, string campo) =>
+        fila.Datos?.Valores.GetValueOrDefault(campo) ?? fila.DatosLocales?.Valores.GetValueOrDefault(campo);
+    private static string FechaVisible(Fila fila) => DateOnly.TryParseExact(Valor(fila, "CbteFch"), "yyyyMMdd", out var fecha)
+        ? fecha.ToString("dd/MM/yyyy") : "—";
+    private static string Documento(Fila fila) => Valor(fila, "DocTipo") switch
+    {
+        "96" => $"DNI {Valor(fila, "DocNro")}", "80" => $"CUIT {Valor(fila, "DocNro")}",
+        _ => Valor(fila, "DocNro") ?? "—"
+    };
+    private static string Importe(Campos? campos) => decimal.TryParse(campos?.Valores.GetValueOrDefault("ImpTotal"),
+        System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var importe)
+        ? Xurlex.HybridUI.Presupuestos.PresupuestosV2Api.Importe(importe) : "—";
+    private void VerDiferencias(Fila f) => VerificacionArcaDetalle.Abrir(Workspace, $"{Consultada?.Punto:D4}-{f.Numero:D8}",
+        f.Datos?.Valores, f.DatosLocales?.Valores, f.Estado, f.Error, f.IdentidadConfirmada,
+        f.Datos?.Asociados, f.DatosLocales?.Asociados);
+    private void Seleccionar(long numero, ChangeEventArgs e)
+    {
+        if (e.Value is true) Seleccionadas.Add(numero);
+        else Seleccionadas.Remove(numero);
+    }
+
+    private async Task ImportarSeleccionAsync()
+    {
+        if (Ocupado || Consultada is not { } seleccion) return;
+        var filas = Filas.Where(f => f.Importable && Seleccionadas.Contains(f.Numero)).ToArray();
+        if (filas.Length == 0 || !await Workspace.ConfirmAsync($"Importar {filas.Length} comprobantes de {seleccion.Ambiente}",
+            "Se volverá a consultar ARCA para cada comprobante y se guardarán los datos fiscales.", "Importar")) return;
+        if (Ocupado || !ReferenceEquals(Consultada, seleccion)) return;
+        Ocupado = true;
+        var resultados = new List<string>();
+        try
+        {
+            foreach (var fila in filas)
+            {
+                var error = await ImportarFilaAsync(seleccion, fila);
+                if (error is not null) resultados.Add($"{fila.Numero:D8} · {error}");
+            }
+            Mensaje = resultados.Count > 0 ? string.Join(" | ", resultados) : "Comprobantes disponibles en el archivo fiscal.";
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (HttpRequestException e) { Mensaje = e.Message; }
+        finally { Ocupado = false; }
+    }
+
+    private async Task<string?> ImportarFilaAsync(Seleccion seleccion, Fila fila)
+    {
+        var datos = seleccion with { Desde = fila.Numero, Hasta = fila.Numero, Confirmado = true, AutorizacionEsperada = fila.Datos?.Valores.GetValueOrDefault("CodAutorizacion") };
+        using var r = await Sender.SendAsync(HttpMethod.Post, Ruta + "/importar", JsonContent.Create(datos), Vida.Token);
+        if (!r.IsSuccessStatusCode) return await LeerErrorAsync(r, Vida.Token);
+        var importado = await r.Content.ReadFromJsonAsync<Importado>(cancellationToken: Vida.Token);
+        if (importado is null) return "La API no devolvió los datos guardados. Volvé a consultar.";
+        Seleccionadas.Remove(fila.Numero);
+        Filas[Filas.IndexOf(fila)] = fila with { Importable = false, Origen = "Importado de ARCA", DatosLocales = importado.Datos, Datos = importado.Datos, IdentidadConfirmada = true, Estado = "Coincidente" };
+        return null;
+    }
+
+    private async Task<Resultados> ConsultarLoteAsync(Seleccion datos, CancellationToken ct)
+    {
+        using var r = await Sender.SendAsync(HttpMethod.Post, Ruta, JsonContent.Create(datos), ct);
+        if (!r.IsSuccessStatusCode) throw new HttpRequestException(await LeerErrorAsync(r, ct));
+        return await r.Content.ReadFromJsonAsync<Resultados>(cancellationToken: ct)
+            ?? throw new HttpRequestException("La respuesta está incompleta.");
+    }
+
+    private async Task ImportarAsync(Fila fila)
+    {
+        if (Ocupado || Consultada is not { } seleccion ||
+            !await Workspace.ConfirmAsync($"Importar {seleccion.Ambiente} · {fila.Numero:D8}",
+                "Se volverá a consultar ARCA y se guardarán los datos fiscales.", "Importar")) return;
+        if (Ocupado || !ReferenceEquals(Consultada, seleccion)) return;
+        Ocupado = true;
+        try { Mensaje = await ImportarFilaAsync(seleccion, fila) ?? "Comprobante disponible en el archivo fiscal."; }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (HttpRequestException e) { Mensaje = e.Message; }
+        finally { Ocupado = false; }
+    }
+
+    private static async Task<string> LeerErrorAsync(HttpResponseMessage r, CancellationToken ct)
+    {
+        if (r.StatusCode == System.Net.HttpStatusCode.Forbidden) return "La operación requiere permiso administrativo.";
+        try { return (await r.Content.ReadFromJsonAsync<Fallo>(cancellationToken: ct))?.Error ?? "No se completó la consulta."; }
+        catch (System.Text.Json.JsonException) { return "No se completó la consulta."; }
+    }
+
+    private void Cancelar() => Lote?.Cancel();
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

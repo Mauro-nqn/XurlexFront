@@ -1,0 +1,659 @@
+@namespace Xurlex.HybridUI.Components.DextraV2
+@using IurixBlazor.Services
+@using Xurlex.HybridUI.Workspace
+@inject WorkspaceWindowService Workspace
+@inject DextraV2Client Client
+@inject IJSRuntime JS
+@implements IDisposable
+
+@if (Result.Preview is null)
+{
+    <div class="p-3">
+        @if (Result.Error?.Indisponible == true)
+        {
+            <h2 class="h5">Dextra no disponible</h2>
+        }
+        <p role="status">@Result.Message</p>
+        @if (Result.Cancelar is { } cancelar)
+        {
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="cancelar">Cancelar</button>
+        }
+        else
+        {
+            @if (Result.Reintentar is { } retry)
+            {
+                <button type="button" class="btn btn-sm btn-primary" @onclick="retry">Reintentar</button>
+            }
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="Close">Cerrar</button>
+        }
+        @if (Result.Error is { } error)
+        {
+            <details class="mt-2"><summary>Diagnóstico</summary>@error.Diagnostico</details>
+        }
+    </div>
+}
+else
+{
+<section class="dextra-review">
+    <header>
+        <h2>@Preview.ExpedienteUi</h2>
+        <p>@Preview.Caratula</p>
+        @if (!Preview.Actuaciones.Any(Seleccionable))
+        {
+            <p role="status">El expediente está actualizado. No hay movimientos ni documentos pendientes de sincronización.</p>
+        }
+        <div class="review-counts">
+            <span><strong>@Preview.Total</strong> recibidas</span>
+            <span><strong>@Preview.Nuevos</strong> movimientos nuevos</span>
+            <span><strong>@Preview.PosiblesDuplicados</strong> posibles duplicados</span>
+            <span><strong>@Preview.Existentes</strong> movimientos existentes</span>
+            <span><strong>@Preview.Actuaciones.Count(PdfFaltante)</strong> archivos faltantes</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-link px-0 mt-1" aria-expanded="@Avanzado"
+                @onclick="() => Avanzado = !Avanzado">Diagnóstico avanzado</button>
+        @if (Avanzado && Lote is not null)
+        {
+            <div class="review-filters" aria-label="Herramientas de diagnóstico">
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="VerificarPendientesAsync"
+                        disabled="@(Busy || Result.Documentos is null || !PendientesPdf.Any())">Verificar PDF pendientes</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ExportarAsync" disabled="@Busy">Exportar revisión</button>
+            </div>
+        }
+        <div class="review-filters">
+            @foreach (var option in Filters)
+            {
+                <button type="button" class="btn btn-sm @(Filter == option ? "btn-primary" : "btn-outline-secondary")"
+                        aria-pressed="@(Filter == option)" @onclick="() => Filter = option">@option</button>
+            }
+            <input class="form-control form-control-sm" type="search" aria-label="Buscar actuación"
+                   placeholder="Número, título, modelo o referencia" @bind="Search" @bind:event="oninput" />
+        </div>
+    </header>
+
+    <div class="review-list" role="region" aria-label="Actuaciones" tabindex="0">
+        @if (FalloSincronizacion is { Indisponible: true } fallo)
+        {
+            <section class="alert alert-warning mt-2">
+                <h3 class="h6">Dextra no disponible</h3>
+                <p>@fallo.Mensaje</p>
+                <button class="btn btn-sm btn-outline-secondary" disabled="@(Busy || !PuedeImportar)" @onclick="SincronizarAsync">Reintentar</button>
+                <details><summary>Diagnóstico</summary>@fallo.Diagnostico</details>
+            </section>
+        }
+        @if (Resultados.Count > 0)
+        {
+            <details class="my-2" open>
+                <summary>@Resultados.Count(x => x.Resultado.Estado == "movimiento") movimientos,
+                    @Resultados.Count(x => x.Resultado.Estado == "documento") documentos,
+                    @Resultados.Count(x => x.Resultado.Estado == "omitida") omitidos,
+                    @Resultados.Count(x => x.Resultado.Estado == "error") errores</summary>
+                <ul>
+                    @foreach (var item in Resultados)
+                    {
+                        <li>@item.Titulo · @item.Resultado.Mensaje</li>
+                    }
+                </ul>
+            </details>
+        }
+        <table class="table table-sm align-middle mb-0">
+            <thead>
+                <tr><th scope="col">Selección</th><th scope="col">Fecha</th><th scope="col">Actuación</th>
+                    <th scope="col">Estado</th><th scope="col">Documento</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var row in Rows)
+                {
+                    <tr @key="row.Id">
+                        <td><input type="checkbox" aria-label="@($"Seleccionar {row.Descripcion}")"
+                                   disabled="@(Busy || !Seleccionable(row))"
+                                   checked="@(Seleccion(row).Contains(row.Id))"
+                                   @onchange="e => Select(row, e.Value is true)" /></td>
+                        <td class="review-date">@(row.Fecha?.ToString("dd/MM/yyyy") ?? "Sin fecha")</td>
+                        <td>
+                            <strong>@row.Descripcion</strong>
+                            @if (Avanzado)
+                            {
+                            <details>
+                                <summary>Datos de la actuación</summary>
+                                <dl>
+                                    <dt>ID de actuación</dt><dd>@row.Id</dd>
+                                    <dt>Número informado por Dextra</dt><dd>@(row.Numero ?? "Sin número")</dd>
+                                    @if (row.NumeroEnReferencia is not null)
+                                    {
+                                        <dt>Número en la referencia</dt><dd>@row.NumeroEnReferencia</dd>
+                                    }
+                                    <dt>Expediente interno y base</dt><dd>@Preview.ExpedienteId · @Preview.Database</dd>
+                                    <dt>Fecha y hora</dt><dd>@(row.Fecha?.ToString("dd/MM/yyyy HH:mm:ss") ?? "Sin fecha")</dd>
+                                    <dt>Cargo / firma digital / firma</dt><dd>@row.FechaCargo / @row.FechaFirmaDigital / @row.FechaFirma</dd>
+                                    <dt>Modelo</dt><dd>@row.Modelo</dd>
+                                    <dt>Referencia</dt><dd>@row.Referencia</dd>
+                                    <dt>Archivo / bucket / versión</dt><dd>@row.NombreArchivo / @row.Bucket / @row.Version</dd>
+                                    @if (row.ActuacionesConMismoArchivo.Count > 0)
+                                    {
+                                        <dt>Otros IDs con el mismo bucket y nombre</dt>
+                                        <dd>@string.Join(", ", row.ActuacionesConMismoArchivo)</dd>
+                                    }
+                                </dl>
+                            </details>
+                            @if (row.Movimientos.Count > 0)
+                            {
+                                <details>
+                                    <summary>@(row.PosibleDuplicado ? "Movimientos locales candidatos" : "Movimientos vinculados")</summary>
+                                    @foreach (var movement in row.Movimientos)
+                                    {
+                                        <div class="review-local">
+                                            <strong>@movement.Titulo</strong>
+                                            <div>#@movement.Id · @movement.Fecha.ToString("dd/MM/yyyy HH:mm:ss") · ID Dextra @(movement.ActuacionId ?? "sin ID")</div>
+                                            <div>@(movement.Documentos.Count == 0 ? "Sin PDF adjunto" : string.Join(", ", movement.Documentos))</div>
+                                            @if (OnViewMovement.HasDelegate)
+                                            {
+                                                <button type="button" class="btn btn-link btn-sm p-0"
+                                                        @onclick="() => OnViewMovement.InvokeAsync(movement.Id)">Abrir movimiento</button>
+                                            }
+                                        </div>
+                                    }
+                                </details>
+                            }
+                            }
+                        </td>
+                        <td>@Estado(row)</td>
+                        <td>
+                            @Documento(row)
+                            @if (Avanzado && DocumentosRevisados.TryGetValue(row.Id, out var documento))
+                            {
+                                <strong>@EstadoDocumento(documento.Estado)</strong>
+                                <small class="d-block">@documento.Mensaje</small>
+                                @if (documento.Sha256 is { } sha)
+                                {
+                                    <details><summary>Evidencia SHA-256</summary><code class="text-break">@sha</code>
+                                        @if (row.Movimientos.Any(m => m.Sha256Documentos.Contains(sha, StringComparer.OrdinalIgnoreCase)))
+                                        {
+                                            <div>Coincide con un PDF local candidato.</div>
+                                        }
+                                    </details>
+                                }
+                                @if (documento.Diagnostico.Count > 0)
+                                {
+                                    <details>
+                                        <summary>Diagnóstico del enlace</summary>
+                                        <ul>
+                                            @foreach (var intento in documento.Diagnostico)
+                                            {
+                                                <li>@intento.Metodo · @(intento.Esquema ?? "sin esquema") · @(intento.Host ?? "sin host") · @(intento.Puerto?.ToString() ?? "sin puerto") · @intento.TipoRuta · @intento.Resultado</li>
+                                            }
+                                        </ul>
+                                    </details>
+                                }
+                            }
+                            @if (Avanzado && Result.Documentos is not null && Lote is not null)
+                            {
+                                <button type="button" class="btn btn-link btn-sm p-0" disabled="@Busy"
+                                    @onclick="() => VerificarPdfAsync(row)">Verificar PDF</button>
+                                @if (Preview.ImportacionDisponible && PdfFaltante(row))
+                                {
+                                    <button type="button" class="btn btn-link btn-sm p-0" disabled="@Busy"
+                                            @onclick="() => ConfirmarSinDocumentoAsync(row)">Registrar ausencia comprobada en el portal</button>
+                                }
+                            }
+                        </td>
+                    </tr>
+                }
+                @if (!Rows.Any())
+                {
+                    <tr><td colspan="5" class="text-muted">No hay actuaciones para este filtro.</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    <footer>
+        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="SelectNew" disabled="@(Busy || Preview.Nuevos == 0)">Seleccionar nuevos</button>
+        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="SelectMissingPdf"
+                disabled="@(Busy || !Preview.Actuaciones.Any(row => PdfFaltante(row) && Seleccionable(row)))">Seleccionar PDF faltantes</button>
+        @if (Verificacion is not null)
+        {
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="CancelarVerificacion">Cancelar verificación</button>
+        }
+        @if (Sincronizacion is not null)
+        {
+            <button type="button" class="btn btn-sm btn-outline-secondary"
+                    @onclick="() => Sincronizacion?.Cancel()">Cancelar</button>
+        }
+        @if (Progreso is not null)
+        {
+            <span role="status">@Progreso</span>
+        }
+        @if (!Preview.ImportacionDisponible)
+        {
+            <span>@(Preview.MotivoImportacion ?? "La sincronización no está habilitada.")</span>
+        }
+        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="Close" disabled="@Busy">Cerrar</button>
+        <button type="button" class="btn btn-sm btn-primary" @onclick="SincronizarAsync"
+                disabled="@(Busy || !PuedeImportar)">Sincronizar (@Selected.Count movimientos, @SelectedPdf.Count archivos)</button>
+    </footer>
+</section>
+}
+
+@code {
+    public sealed record ReviewState(DextraV2Preview? Preview, string? Message,
+        DextraV2PreviewBatch? Batch = null, IDextraV2LocalDocuments? Documentos = null,
+        Func<CancellationToken, IProgress<string>?, Task<DextraV2PreviewBatch>>? RecargarLote = null,
+        Action? Cancelar = null, Func<Task>? Reintentar = null, DextraV2Error? Error = null);
+    [Parameter, EditorRequired] public ReviewState Result { get; set; } = default!;
+    [Parameter] public EventCallback<int> OnViewMovement { get; set; }
+    [Parameter] public EventCallback OnImported { get; set; }
+    private DextraV2Preview Preview => Actualizada ?? Result.Preview!;
+    private DextraV2PreviewBatch? Lote => LoteActual ?? Result.Batch;
+    [CascadingParameter] private WorkspaceWindowState? Window { get; set; }
+    private static readonly string[] Filters = ["Pendientes", "Nuevos", "Archivos faltantes", "Existentes", "Posibles duplicados", "Todos"];
+    private readonly HashSet<string> Selected = new(StringComparer.Ordinal);
+    private readonly HashSet<string> SelectedPdf = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DextraV2DocumentResult> DocumentosRevisados = new(StringComparer.Ordinal);
+    private readonly List<(string Titulo, DextraV2ImportResult Resultado)> Resultados = [];
+    private readonly CancellationTokenSource Lifetime = new();
+    private CancellationTokenSource? Verificacion;
+    private CancellationTokenSource? Sincronizacion;
+    private DextraV2Preview? Actualizada;
+    private DextraV2PreviewBatch? LoteActual;
+    private string? Progreso;
+    private DextraV2Error? FalloSincronizacion;
+    private bool Busy;
+    private bool Avanzado;
+    private DextraV2Preview? Previous;
+    private string Filter = "Pendientes";
+    private string Search = "";
+    private bool PuedeImportar => Preview.ImportacionDisponible && Lote is not null &&
+        Result.Documentos is not null && Result.RecargarLote is not null && Selected.Count + SelectedPdf.Count > 0;
+    private IEnumerable<DextraV2PreviewRow> PendientesPdf => Preview.Actuaciones
+        .Where(row => PdfFaltante(row) || !row.Existente)
+        .Where(row => !DocumentosRevisados.TryGetValue(row.Id, out var doc) || doc.Estado is not ("validado" or "sin-documento"))
+        .OrderByDescending(PdfFaltante);
+
+    private IEnumerable<DextraV2PreviewRow> Rows => Preview.Actuaciones.Where(row =>
+        (Filter switch
+        {
+            "Pendientes" => Seleccionable(row),
+            "Nuevos" => !row.Existente && !row.PosibleDuplicado,
+            "Existentes" => row.Existente,
+            "Posibles duplicados" => row.PosibleDuplicado,
+            "Archivos faltantes" => PdfFaltante(row),
+            _ => true
+        }) &&
+        (string.IsNullOrWhiteSpace(Search) || new[] { row.Numero, row.Descripcion, row.Modelo, row.Referencia }
+            .Any(value => value?.Contains(Search.Trim(), StringComparison.CurrentCultureIgnoreCase) == true)));
+
+    protected override void OnParametersSet()
+    {
+        if (Result.Preview is null) return;
+        if (ReferenceEquals(Previous, Result.Preview)) return;
+        Previous = Result.Preview;
+        Actualizada = null;
+        LoteActual = null;
+        Selected.Clear();
+        SelectedPdf.Clear();
+        SelectNew();
+        SelectMissingPdf();
+        Resultados.Clear();
+        DocumentosRevisados.Clear();
+        Search = "";
+        Progreso = null;
+        Filter = Preview.Actuaciones.Any(Seleccionable) ? "Pendientes" :
+            Preview.PosiblesDuplicados > 0 ? "Posibles duplicados" : "Todos";
+    }
+
+    private static bool PdfFaltante(DextraV2PreviewRow row) =>
+        row.Existente && row.Movimientos.Count > 0 && !row.DocumentoLocal &&
+        row.DisponibilidadDocumento != "sin-documento";
+
+    private static bool Seleccionable(DextraV2PreviewRow row) =>
+        !row.PosibleDuplicado && (!row.Existente || PdfFaltante(row) && row.Movimientos.Count == 1);
+
+    private HashSet<string> Seleccion(DextraV2PreviewRow row) => row.Existente ? SelectedPdf : Selected;
+
+    private static string Estado(DextraV2PreviewRow row) =>
+        PdfFaltante(row) ? "PDF faltante" : row.Existente ? "Existente" : row.PosibleDuplicado ? "Posible duplicado" : "Nueva";
+
+    private static string Documento(DextraV2PreviewRow row) =>
+        row.DocumentoLocal ? "Adjunto en Xurlex" :
+        row.DisponibilidadDocumento switch
+        {
+            "sin-documento" => "Sin documento en Dextra",
+            "disponible" => "Documento disponible, pendiente de descarga",
+            "temporal" => "Error temporal de descarga",
+            _ => "Disponibilidad desconocida"
+        };
+
+    private void SelectNew() => Selected.UnionWith(Preview.Actuaciones
+        .Where(row => !row.Existente && !row.PosibleDuplicado).Select(row => row.Id));
+
+    private void SelectMissingPdf() => SelectedPdf.UnionWith(Preview.Actuaciones
+        .Where(row => PdfFaltante(row) && Seleccionable(row)).Select(row => row.Id));
+
+    private void Select(DextraV2PreviewRow row, bool selected)
+    {
+        if (Busy || !Seleccionable(row)) return;
+        if (selected) Seleccion(row).Add(row.Id);
+        else Seleccion(row).Remove(row.Id);
+    }
+
+    private Task VerificarPdfAsync(DextraV2PreviewRow row) => VerificarDocumentosAsync([row]);
+    private Task VerificarPendientesAsync() => VerificarDocumentosAsync(PendientesPdf.ToArray());
+    private void CancelarVerificacion() => Verificacion?.Cancel();
+
+    private static string EstadoDocumento(string estado) => estado switch
+    {
+        "validado" => "PDF descargado y validado",
+        "sin-documento" => "Actuación sin documento",
+        "sin-enlace" => "Respuesta sin enlace",
+        "formato" => "Respuesta no reconocida",
+        "rechazado" => "Enlace rechazado por política",
+        "no-disponible" => "Documento no disponible",
+        "limite" => "Límite de solicitudes",
+        "sesion" => "Sesión judicial pendiente",
+        _ => "Error de verificación"
+    };
+
+    private async Task VerificarDocumentosAsync(IReadOnlyList<DextraV2PreviewRow> filas)
+    {
+        if (Busy || Lote is not { } batch || Result.Documentos is not { } provider) return;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Lifetime.Token);
+        Verificacion = cancellation;
+        SetBusy(true);
+        var revisados = 0;
+        var validados = 0;
+        try
+        {
+            foreach (var row in filas)
+            {
+                cancellation.Token.ThrowIfCancellationRequested();
+                Progreso = $"Verificando PDF {revisados + 1} de {filas.Count}…";
+                StateHasChanged();
+                try
+                {
+                    var result = await provider.GetPdfAsync(batch, row.Id, cancellation.Token);
+                    if (result.Pdf is not null)
+                    {
+                        result = await Client.ValidarPdfAsync(result.Pdf, cancellation.Token)
+                            ? result with { Estado = "validado", Mensaje = "La API validó la estructura PDF." }
+                            : result with { Estado = "no-disponible", Mensaje = "El archivo no superó la validación estructural." };
+                    }
+                    DocumentosRevisados[row.Id] = result with { Pdf = null };
+                    await GuardarComprobacionAsync(batch, row.Id, result, cancellation.Token);
+                    revisados++;
+                    if (result.Estado == "validado") validados++;
+                    if (result.Estado is "limite" or "sesion")
+                    {
+                        Progreso = result.Mensaje;
+                        return;
+                    }
+                }
+                catch (Exception error) when (!cancellation.IsCancellationRequested && DextraV2Error.EsEsperado(error))
+                {
+                    DocumentosRevisados[row.Id] = new("error", "No se pudo comprobar el PDF.");
+                    revisados++;
+                }
+            }
+            await ActualizarRevisionAsync(batch, cancellation.Token);
+            Progreso = $"{revisados} actuaciones revisadas · {validados} PDF validados.";
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            Progreso = $"Verificación cancelada después de {revisados} actuaciones.";
+        }
+        catch (Exception error) when (DextraV2Error.EsEsperado(error))
+        {
+            Progreso = "Se verificaron los archivos, pero no se pudo actualizar la vista previa.";
+        }
+        finally
+        {
+            Verificacion = null;
+            SetBusy(false);
+        }
+    }
+
+    private async Task ConfirmarSinDocumentoAsync(DextraV2PreviewRow row)
+    {
+        if (Busy || Lote is not { } batch || !PdfFaltante(row)) return;
+        SetBusy(true);
+        try
+        {
+            if (!await Workspace.ConfirmAsync("Disponibilidad en Dextra",
+                "Confirmá únicamente si abriste esta actuación en Dextra y el portal mostró «La actuación no contiene texto».",
+                "Confirmar ausencia")) return;
+            await Client.GuardarComprobacionAsync(Preview.ProcesoJudicialId, batch, row.Id, "sin-documento", Lifetime.Token);
+            await ActualizarRevisionAsync(batch, Lifetime.Token);
+        }
+        catch (Exception error) when (DextraV2Error.EsEsperado(error))
+        {
+            Progreso = "No se pudo guardar la comprobación documental.";
+        }
+        finally { SetBusy(false); }
+    }
+
+    private async Task GuardarComprobacionAsync(DextraV2PreviewBatch batch, string id, DextraV2DocumentResult result, CancellationToken ct)
+    {
+        if (!Preview.ImportacionDisponible) return;
+        var estado = result.Estado switch
+        {
+            "sin-documento" => "sin-documento",
+            "validado" or "descargado" => "disponible",
+            "sin-enlace" or "formato" => "desconocida",
+            _ => "temporal"
+        };
+        try { await Client.GuardarComprobacionAsync(Preview.ProcesoJudicialId, batch, id, estado, ct); }
+        catch (HttpRequestException) { Progreso = "No se pudo guardar el estado documental."; }
+    }
+
+    private async Task ActualizarRevisionAsync(DextraV2PreviewBatch batch, CancellationToken ct)
+    {
+        if (await Client.RequestPreviewAsync(Preview.ProcesoJudicialId, batch, ct) is not { } actualizada) return;
+        Actualizada = actualizada;
+        LoteActual = batch;
+        SelectedPdf.IntersectWith(Preview.Actuaciones.Where(row => row.Existente && Seleccionable(row)).Select(row => row.Id));
+    }
+
+    private async Task ExportarAsync()
+    {
+        if (Lote is not { } batch) return;
+        var evidencia = System.Text.Json.JsonSerializer.SerializeToNode(new
+        {
+            Lote = new { batch.CaseId, batch.CaseNumber, batch.Database, batch.Caratula, batch.Pages },
+            Revision = Preview,
+            PdfVerificados = DocumentosRevisados.ToDictionary(x => x.Key, x => new
+            {
+                x.Value.Estado, x.Value.Mensaje, x.Value.Sha256, x.Value.Diagnostico,
+                MovimientosConMismoPdf = Preview.Actuaciones.FirstOrDefault(row => row.Id == x.Key)?.Movimientos
+                    .Where(m => x.Value.Sha256 is not null &&
+                        m.Sha256Documentos.Contains(x.Value.Sha256, StringComparer.OrdinalIgnoreCase)).Select(m => m.Id).ToArray()
+            })
+        });
+        OmitirEnlaces(evidencia);
+        var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(evidencia,
+            new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        try
+        {
+            await JS.InvokeVoidAsync("downloadFromBytes", Convert.ToBase64String(bytes),
+                "application/json", $"dextra-revision-proceso-{Preview.ProcesoJudicialId}.json");
+        }
+        catch (JSException)
+        {
+            Progreso = "No se pudo descargar la revisión.";
+        }
+    }
+
+    private static void OmitirEnlaces(System.Text.Json.Nodes.JsonNode? node)
+    {
+        if (node is System.Text.Json.Nodes.JsonObject obj)
+        {
+            foreach (var child in obj.ToArray()) OmitirEnlaces(child.Value);
+        }
+        else if (node is System.Text.Json.Nodes.JsonArray array)
+        {
+            foreach (var child in array.ToArray()) OmitirEnlaces(child);
+        }
+        else if (node is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var text))
+        {
+            var limpio = System.Text.RegularExpressions.Regex.Replace(text, @"(?i)\bhttps?://[^\s<>]+", "[enlace omitido]");
+            if (System.Text.RegularExpressions.Regex.IsMatch(limpio,
+                @"(?i)\b(?:X-Amz-(?:Signature|Credential|Security-Token)|access_token|refresh_token|cookie)\s*[:=]"))
+                limpio = "[valor sensible omitido]";
+            if (limpio != text) value.ReplaceWith(limpio);
+        }
+    }
+
+    private async Task SincronizarAsync()
+    {
+        if (Busy || !PuedeImportar || Result.RecargarLote is not { } recargar || Result.Documentos is not { } provider) return;
+        var filas = Preview.Actuaciones.Where(row => Seleccionable(row) && Seleccion(row).Contains(row.Id)).ToArray();
+        var processId = Preview.ProcesoJudicialId;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Lifetime.Token);
+        var ct = cancellation.Token;
+        Sincronizacion = cancellation;
+        FalloSincronizacion = null;
+        bool guardadoIntentado = false;
+        SetBusy(true);
+        try
+        {
+            if (!await Workspace.ConfirmAsync("Sincronizar con Dextra",
+                    $"¿Incorporar {Selected.Count} movimientos y completar {SelectedPdf.Count} archivos?", "Sincronizar"))
+                return;
+
+            Resultados.Clear();
+            Progreso = "Consultando expediente…";
+            StateHasChanged();
+            IProgress<string> etapa = new Progress<string>(mensaje =>
+            {
+                if (ct.IsCancellationRequested || Sincronizacion != cancellation) return;
+                Progreso = mensaje;
+                StateHasChanged();
+            });
+            var batch = await recargar(ct, etapa);
+            etapa.Report("Comparando movimientos…");
+            StateHasChanged();
+            var vigente = await Client.RequestPreviewAsync(processId, batch, ct);
+            if (vigente is not { ImportacionDisponible: true })
+            {
+                Progreso = vigente?.MotivoImportacion ?? "No se pudo habilitar la sincronización.";
+                return;
+            }
+            if (vigente.ExpedienteId != Preview.ExpedienteId || vigente.Database != Preview.Database)
+            {
+                Progreso = "Cambió el expediente judicial. Volvé a abrir Dextra V2 para revisarlo.";
+                return;
+            }
+
+            var filasVigentes = vigente.Actuaciones.ToDictionary(row => row.Id, StringComparer.Ordinal);
+            DextraV2DocumentResult? descargaSuspendida = null;
+            for (var i = 0; i < filas.Length; i++)
+            {
+                var row = filas[i];
+                Progreso = $"Descargando documentos · {i + 1} de {filas.Length}…";
+                StateHasChanged();
+                if (!filasVigentes.TryGetValue(row.Id, out var actual) || !Seleccionable(actual) ||
+                    actual.Existente != row.Existente)
+                {
+                    Resultados.Add((row.Descripcion, new("omitida", "La actuación cambió de estado o ya está sincronizada.")));
+                    Seleccion(row).Remove(row.Id);
+                    continue;
+                }
+                try
+                {
+                    var pdf = actual.DisponibilidadDocumento == "sin-documento"
+                        ? new DextraV2DocumentResult("sin-documento", "Sin documento en Dextra.")
+                        : descargaSuspendida ?? await DescargarAlSincronizarAsync(provider, batch, row.Id, ct);
+                    if (pdf.Estado is "limite" or "sesion" or "timeout" or "servicio") descargaSuspendida = pdf;
+                    DocumentosRevisados[row.Id] = pdf with { Pdf = null };
+                    if (actual.DisponibilidadDocumento != "sin-documento")
+                        await GuardarComprobacionAsync(batch, row.Id, pdf, ct);
+                    ct.ThrowIfCancellationRequested();
+                    if (pdf.Pdf is not null || !row.Existente)
+                    {
+                        guardadoIntentado = true;
+                        Progreso = $"Guardando movimientos · {i + 1} de {filas.Length}…";
+                        StateHasChanged();
+                    }
+                    var result = pdf.Pdf is null && row.Existente
+                        ? pdf.Estado == "sin-documento" ? new DextraV2ImportResult("omitida", "Sin documento en Dextra.")
+                            : new DextraV2ImportResult("error", MensajeArchivoPendiente(pdf.Estado))
+                        : await Client.ImportAsync(processId, batch, row.Id, row.Existente, pdf.Pdf, ct)
+                          ?? new("error", "El servidor no informó el resultado.");
+                    if (result.Estado == "movimiento" && pdf.Pdf is null && pdf.Estado != "sin-documento")
+                        result = result with { Mensaje = $"Movimiento incorporado. {MensajeArchivoPendiente(pdf.Estado)}" };
+                    Resultados.Add((row.Descripcion, result));
+                    if (result.Estado != "error") Seleccion(row).Remove(row.Id);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && DextraV2Error.EsEsperado(ex))
+                {
+                    Resultados.Add((row.Descripcion, new("error", DextraV2Error.Clasificar(ex, ct).Mensaje)));
+                }
+            }
+
+            if (Resultados.Count > 0)
+            {
+                await OnImported.InvokeAsync();
+                if (await Client.RequestPreviewAsync(processId, batch, ct) is { } actualizada)
+                {
+                    Actualizada = actualizada;
+                    LoteActual = batch;
+                }
+            }
+            Progreso = "Sincronización finalizada.";
+        }
+        catch (Exception error) when (DextraV2Error.EsEsperado(error))
+        {
+            FalloSincronizacion = DextraV2Error.Clasificar(error, ct);
+            Progreso = FalloSincronizacion.Codigo == "cancelada" && guardadoIntentado
+                ? "Sincronización cancelada. Los cambios ya guardados se conservan."
+                : FalloSincronizacion.Indisponible ? null : FalloSincronizacion.Mensaje;
+            if (guardadoIntentado && !Lifetime.IsCancellationRequested)
+            {
+                try { await OnImported.InvokeAsync(); }
+                catch (Exception refresh) when (DextraV2Error.EsEsperado(refresh)) { }
+            }
+        }
+        finally
+        {
+            Sincronizacion = null;
+            SetBusy(false);
+        }
+    }
+
+    private async Task<DextraV2DocumentResult> DescargarAlSincronizarAsync(IDextraV2LocalDocuments provider,
+        DextraV2PreviewBatch batch, string id, CancellationToken ct)
+    {
+        try
+        {
+            return await provider.GetPdfAsync(batch, id, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && DextraV2Error.EsEsperado(ex))
+        {
+            var error = DextraV2Error.Clasificar(ex, ct);
+            return new(error.Codigo, error.Mensaje);
+        }
+    }
+
+    private static string MensajeArchivoPendiente(string estado) => estado switch
+    {
+        "limite" => "El portal limitó las descargas. El archivo queda pendiente.",
+        "sesion" => "Renová la sesión judicial para recuperar el archivo.",
+        "sin-documento" or "sin-enlace" => "El portal no entregó un archivo. Podés volver a intentarlo.",
+        _ => "No se pudo recuperar el archivo. Podés volver a intentarlo."
+    };
+
+    private void SetBusy(bool busy)
+    {
+        Busy = busy;
+        if (Window is not null) Window.CloseGuard.Busy = busy ? () => Busy : null;
+    }
+
+    private void Close()
+    {
+        if (Window is not null) Workspace.Remove(Window);
+    }
+
+    public void Dispose()
+    {
+        Lifetime.Cancel();
+        Lifetime.Dispose();
+    }
+}

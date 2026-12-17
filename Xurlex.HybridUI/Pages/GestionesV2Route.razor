@@ -1,0 +1,22 @@
+@namespace IurixBlazor.Pages
+@page "/gestiones-v2"
+@attribute [Authorize(Policy = "Gestiones.Ver")]
+@layout AdminLayout
+@inject IurixBlazor.Services.GestionesWorkspace Gestiones
+
+
+@code {
+    [CascadingParameter(Name = "NativeDesktop")] public bool NativeDesktop { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (await Gestiones.PuedeAsync(Permisos.Gestiones.Ver))
+            AbrirListado();
+    }
+
+    private void AbrirListado()
+    {
+        if (NativeDesktop) Gestiones.ListadoEscritorio();
+        else Gestiones.Listado();
+    }
+}

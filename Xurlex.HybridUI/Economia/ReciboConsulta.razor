@@ -1,0 +1,125 @@
+@namespace Xurlex.HybridUI.Economia
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Presupuestos
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject Xurlex.HybridUI.Workspace.WorkspaceWindowService Workspace
+@inject IJSRuntime JS
+@implements IDisposable
+
+<section class="p-3 overflow-auto h-100">
+    <h2 class="h5">Recibo #@Id</h2>
+    @if (Error is not null) { <p class="alert alert-warning" role="alert">@Error</p> }
+    else if (Datos is { } datos)
+    {
+        <p><strong>@datos.Cliente.NombreVisible</strong> · @datos.Cliente.Cuit · @datos.Cliente.Dni · @datos.Recibo.Fecha.ToString("dd/MM/yyyy")</p>
+        <p><strong>@PresupuestosV2Api.Importe(datos.Recibo.Total)</strong> · @(datos.Anulado ? "Anulado" : "Vigente")</p>
+        @if (Estado is { } estado)
+        {
+            <div class="border rounded p-2 mb-2">
+                <div class="d-flex flex-wrap gap-3">
+                    <span>Imputado a comprobantes <strong>@PresupuestosV2Api.Importe(estado.Imputado)</strong></span>
+                    <span>Anticipo a presupuesto <strong>@PresupuestosV2Api.Importe(estado.Reservado)</strong></span>
+                    <span>Disponible <strong>@PresupuestosV2Api.Importe(estado.Disponible)</strong></span>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(estado.Usuario)) { <div>Registrado por @estado.Usuario</div> }
+                @if (!string.IsNullOrWhiteSpace(estado.Concepto)) { <div>Concepto @estado.Concepto</div> }
+                @foreach (var pago in estado.Medios ?? [])
+                { <div>@pago.Medio · @PresupuestosV2Api.Importe(pago.Importe) @pago.Referencia</div> }
+                @if (estado.MedioV1 is { } medio) { <div>Medio registrado @medio</div> }
+            </div>
+        }
+        @if (!string.IsNullOrWhiteSpace(datos.Recibo.Observaciones)) { <p>@datos.Recibo.Observaciones</p> }
+        @if (datos.Anulado)
+        { <p>Fecha de anulación @datos.FechaAnulacion?.ToString("dd/MM/yyyy HH:mm") · @datos.MotivoAnulacion</p> }
+        <h3 class="h6">Imputaciones registradas</h3>
+        @if (datos.Imputaciones.Length == 0) { <p>Sin imputaciones a comprobantes en el mayor.</p> }
+        else
+        {
+            <table class="table table-sm">
+                <thead><tr><th>Fecha</th><th>Documento</th><th>Concepto</th><th class="text-end">Importe</th></tr></thead>
+                <tbody>
+                    @foreach (var i in datos.Imputaciones)
+                    {
+                        <tr><td>@i.Fecha.ToString("dd/MM/yyyy")</td><td>@Documento(i)
+                            @if (i.FacturaId is { } facturaId) { <PermisoView Permiso="Facturas.Ver"><button class="btn btn-sm btn-link" @onclick="() => FacturacionV2Route.Ver(Workspace, facturaId)">Abrir</button></PermisoView> }
+                        </td><td>@i.Concepto</td>
+                            <td class="text-end">@PresupuestosV2Api.Importe(i.Importe)</td></tr>
+                    }
+                </tbody>
+            </table>
+            <p>Total registrado @PresupuestosV2Api.Importe(datos.TotalImputado)</p>
+        }
+    }
+    else { <p role="status">Cargando recibo…</p> }
+    @if (Datos is not null)
+    {
+        <div class="d-flex gap-2 border-top pt-2">
+            @if (Estado?.PuedeImputar == true) { <button class="btn btn-sm btn-outline-primary" @onclick="() => RecibosListado.AbrirImputacion(Workspace, Id)">Imputar recibo</button> }
+            <button class="btn btn-sm btn-outline-secondary" @onclick="() => PdfAsync(false)">Ver PDF</button>
+            <button class="btn btn-sm btn-outline-primary" @onclick="() => PdfAsync(true)">Descargar PDF</button>
+        </div>
+    }
+    @if (Estado?.AplicacionesPresupuesto is { Length: > 0 } aplicaciones)
+    {
+        <section class="border-top pt-2" aria-label="Aplicaciones a presupuestos">
+            <h3 class="h6">Aplicaciones a presupuestos</h3>
+            <table class="table table-sm"><thead><tr><th>Presupuesto</th><th>Concepto</th><th>Fecha</th><th>Importe</th><th>Unidades</th></tr></thead>
+                <tbody>
+                    @foreach (var a in aplicaciones)
+                    {
+                        <tr><td><button class="btn btn-sm btn-link" @onclick="() => PresupuestosV2Route.AbrirFicha(Workspace, a.PresupuestoId)">#@a.PresupuestoId</button></td>
+                            <td>@a.Concepto</td><td>@PresupuestosV2Api.FechaEnvioVisible(a.FechaUtc)</td>
+                            <td>@PresupuestosV2Api.Importe(a.Importe)</td><td>@a.Unidades?.ToString("0.############", PresupuestosV2Api.Cultura)</td></tr>
+                    }
+                </tbody>
+            </table>
+        </section>
+    }
+    @if (MostrarPdf && Pdf is not null)
+    {
+        <iframe class="w-100 mt-2 border" style="min-height: 55vh" title="PDF del recibo" src="@($"data:application/pdf;base64,{Pdf}")"></iframe>
+    }
+</section>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    private readonly CancellationTokenSource Vida = new();
+    private VistaReciboConsulta? Datos;
+    private EstadoReciboV2? Estado;
+    private string? Error;
+    protected override Task OnInitializedAsync() { Workspace.EconomiaModificada += ActualizarEconomia; return CargarDetalleAsync(); }
+    private async Task CargarDetalleAsync()
+    {
+        try { var api = new EconomiaApi(Sender); Datos = await api.VistaReciboAsync(Id, Vida.Token); Estado = await api.EstadoReciboAsync(Id, Vida.Token); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        { Error = "No se pudo consultar el recibo."; }
+    }
+    private string? Pdf;
+    private bool MostrarPdf;
+    private async Task PdfAsync(bool descargar)
+    {
+        try
+        {
+            Pdf ??= Convert.ToBase64String(await new EconomiaApi(Sender).PdfReciboAsync(Id, Vida.Token));
+            if (descargar)
+                await JS.InvokeVoidAsync("downloadFromBytes", Vida.Token, Pdf, "application/pdf", $"Recibo_{Id}.pdf");
+            else
+                MostrarPdf = !MostrarPdf;
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or JSException or InvalidOperationException)
+        { Error = "No hay un PDF disponible para este recibo."; }
+    }
+    private static string Documento(CargoReciboConsulta cargo) => cargo.FacturaId is { } f ? $"Factura #{f}" :
+        cargo.PresupuestoId is { } p ? $"Presupuesto #{p}" : "Movimiento de cuenta";
+    private void ActualizarEconomia() => _ = InvokeAsync(async () =>
+    {
+        if (Vida.IsCancellationRequested) return;
+        Pdf = null; MostrarPdf = false;
+        await CargarDetalleAsync();
+        if (!Vida.IsCancellationRequested) StateHasChanged();
+    });
+    public void Dispose() { Workspace.EconomiaModificada -= ActualizarEconomia; Vida.Cancel(); Vida.Dispose(); }
+}

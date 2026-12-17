@@ -1,0 +1,182 @@
+@namespace Xurlex.HybridUI.Workspace
+@using Xurlex.HybridUI.Agenda
+@implements IDisposable
+@inject IurixBlazor.Services.PersonaService Personas
+@inject WorkspaceWindowService Workspace
+@inject IServiceProvider HostServices
+
+@if (Id is { } personaId)
+{
+    <PermisoView Permiso="@Permisos.Agenda.Ver">
+        <nav class="persona-tabs" aria-label="Ficha de persona">
+            <button type="button" class="@(!_agenda ? "active" : "")" @onclick="() => _agenda = false">Datos generales</button>
+            <button type="button" class="@(_agenda ? "active" : "")" @onclick="() => _agenda = true">Agenda</button>
+        </nav>
+        @if (_agenda) { <div class="p-3"><AgendaVinculados PersonaId="personaId" /></div> }
+    </PermisoView>
+}
+<div hidden="@_agenda">
+@if (_editing)
+{
+    <PersonaEditorV2 Id="Id" Native="@(NativeGuard is not null)" WorkspaceGuard="@(Window?.CloseGuard ?? NativeGuard)" CerrarAlternativo="CloseEditorAsync" PersonaCreada="PersonaCreada" />
+}
+else if (_loading)
+{
+    <p class="p-3" role="status">Cargando ficha…</p>
+}
+else if (_person is null)
+{
+    <div class="alert alert-warning m-3" role="alert">@_error</div>
+}
+else
+{
+    <article class="persona-record">
+        <header>
+            <div><span class="record-type">Consulta</span><h2>@Nombre</h2></div>
+            <div class="record-actions">
+                <PermisoView Permiso="@Permisos.Personas.Editar">
+                    <button type="button" class="btn btn-sm btn-primary" @onclick="EditFromConsultation">
+                        <i class="bi bi-pencil me-1" aria-hidden="true"></i>Editar
+                    </button>
+                </PermisoView>
+                @if (Window is not null && HostServices.GetService(typeof(IPersonaNativeWindow)) is IPersonaNativeWindow native)
+                {
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => native.OpenAsync(_person.Id)">
+                        <i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>Abrir en ventana independiente
+                    </button>
+                }
+            </div>
+        </header>
+        <section>
+            <h3>Identificación y datos generales</h3>
+            <dl>
+                <div><dt>Tipo</dt><dd>@Value(_person.Tipo == IurixBlazor.Shared.Enums.TipoPersona.Fisica ? "Física" : "Jurídica")</dd></div>
+                <div><dt>DNI</dt><dd>@Value(_person.DNI)</dd></div>
+                <div><dt>Clasificación</dt><dd>@Value(_classification)</dd></div>
+                <div><dt>Fecha de nacimiento</dt><dd>@Value(_person.FechaNacimiento?.ToString("dd/MM/yyyy"))</dd></div>
+                <div><dt>Nacionalidad</dt><dd>@Value(_person.Nacionalidad)</dd></div>
+                <div><dt>Estado civil</dt><dd>@Value(_person.EstadoCivil)</dd></div>
+            </dl>
+        </section>
+        <section>
+            <h3>Contacto</h3>
+            <dl>
+                <div><dt>Correo electrónico</dt><dd>@Value(_person.Email)</dd></div>
+                <div><dt>Teléfono</dt><dd>@Value(_person.Telefono)</dd></div>
+                <div><dt>Celular</dt><dd>@Value(_person.Celular)</dd></div>
+            </dl>
+        </section>
+        <section>
+            <h3>Domicilio</h3>
+            <dl>
+                <div><dt>Domicilio</dt><dd>@Value(_person.Domicilio)</dd></div>
+                <div><dt>Ciudad</dt><dd>@Value(_person.Ciudad)</dd></div>
+                <div><dt>Provincia</dt><dd>@Value(_person.Provincia)</dd></div>
+                <div><dt>Código postal</dt><dd>@Value(_person.CodigoPostal)</dd></div>
+            </dl>
+        </section>
+        <section>
+            <h3>Datos fiscales</h3>
+            <dl>
+                <div><dt>CUIT</dt><dd>@Value(_person.CUIT)</dd></div>
+                <div><dt>Condición IVA</dt><dd>@Value(_person.CondicionIvaNombre)</dd></div>
+                <div><dt>Condición IIBB</dt><dd>@Value(_person.CondicionIIBB)</dd></div>
+            </dl>
+        </section>
+        <section>
+            <h3>Observaciones</h3>
+            <dl>
+                <div><dt>Observaciones</dt><dd>@Value(_person.Observacion)</dd></div>
+            </dl>
+        </section>
+    </article>
+}
+
+</div>
+
+@code {
+    [Parameter] public int? Id { get; set; }
+    [Parameter] public EventCallback<int> PersonaCreada { get; set; }
+    [Parameter] public Guid EditRequest { get; set; }
+    [Parameter] public WorkspaceCloseGuard? NativeGuard { get; set; }
+    [CascadingParameter] public WorkspaceWindowState? Window { get; set; }
+
+    private PersonaDto? _person;
+    private string? _classification;
+    private string? _error;
+    private bool _editing, _agenda;
+    private bool _closeAfterEditing;
+    private Guid _previousEditRequest;
+    private bool _loading;
+    private readonly CancellationTokenSource _lifetime = new();
+
+    private string Nombre => string.IsNullOrWhiteSpace(_person!.RazonSocial)
+        ? $"{_person.Apellido} {_person.Nombre}".Trim() : _person.RazonSocial;
+
+    protected override Task OnInitializedAsync()
+    {
+        _editing = Id is null || EditRequest != Guid.Empty;
+        _closeAfterEditing = EditRequest != Guid.Empty;
+        return _editing ? Task.CompletedTask : LoadAsync();
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (EditRequest == _previousEditRequest)
+            return;
+
+        _previousEditRequest = EditRequest;
+        if (EditRequest != Guid.Empty && !_editing)
+        {
+            _agenda = false;
+            _closeAfterEditing = true;
+            _editing = true;
+        }
+    }
+
+    private void EditFromConsultation()
+    {
+        _closeAfterEditing = false;
+        _editing = true;
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            _person = await Personas.ObtenerPersonaPorIdAsync(Id!.Value, _lifetime.Token);
+            _error = _person is null ? "La persona no está disponible." : null;
+            if (_person?.ClasificacionId is { } id)
+                _classification = (await Personas.ObtenerClasificacionesAsync()).FirstOrDefault(item => item.Id == id)?.Nombre;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (HttpRequestException)
+        {
+            if (_person is null)
+                _error = "No se pudo consultar la persona. Revisá la conexión o tus permisos.";
+        }
+        finally { _loading = false; }
+    }
+
+    private async Task CloseEditorAsync()
+    {
+        if (Id is null || _closeAfterEditing)
+        {
+            if (Window is not null) Workspace.Remove(Window);
+            return;
+        }
+
+        _editing = false;
+        await LoadAsync();
+    }
+
+    private static string Value(string? value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
+
+    public void Dispose()
+    {
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

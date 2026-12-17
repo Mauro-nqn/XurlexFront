@@ -1,0 +1,51 @@
+@namespace IurixBlazor.Pages
+@using IurixBlazor.Components.Gestiones
+@using IurixBlazor.Components.Ui
+
+<PageTitle>Gestiones | XurLex</PageTitle>
+<div class="gestiones-v2">
+    <header class="page-header">
+        <div><div class="heading"><h1>Gestiones</h1><span class="count" aria-label="Cantidad total de resultados">@(State.Loading || State.Error != null ? "…" : State.Total.ToString("N0"))</span></div>
+            <p>Expedientes judiciales y gestiones extrajudiciales</p>
+        </div>
+        <PermisoView Permiso="@Permisos.Gestiones.Crear">
+        <button type="button" class="new-action border-0" @onclick="Create"
+                @onpointerdown:stopPropagation @onfocusin:stopPropagation><i class="bi bi-plus-lg" aria-hidden="true"></i> Nueva gestión</button>
+        </PermisoView>
+    </header>
+    <div class="list-scroll">
+    <section class="query-panel" aria-label="Búsqueda y filtros">
+        <GestionesToolbar @bind-Value="State.Draft.NombreProceso" OnSearch="Search" Busy="State.Loading" />
+        <GestionesFilters Value="State.Draft" Personas="Personas" Responsables="Responsables" Estados="Estados"
+                          Chips="ActiveChips" OnClear="ClearFilters" OnRemove="RemoveFilter" Busy="State.Loading" CatalogsBusy="CatalogsLoading" />
+        @if (CatalogsError != null) { <InlineError Message="@CatalogsError" OnRetry="LoadCatalogs" Busy="CatalogsLoading" /> }
+    </section>
+    <div class="workspace @(Selected != null ? "with-detail" : "")">
+        <section class="results" aria-label="Resultados de gestiones" aria-busy="@State.Loading.ToString().ToLowerInvariant()">
+            <div class="results-heading"><h2>Listado de gestiones</h2><span role="status">@(State.Loading ? "Actualizando resultados…" : "Más recientes primero")</span></div>
+            <div class="results-body">
+                @if (State.Loading) { <LoadingSkeleton /> }
+                else if (State.Error != null) { <InlineError Message="@State.Error" OnRetry="LoadPage" /> }
+                else if (State.Items.Count == 0 && State.Applied.Any)
+                { <EmptyState Title="Sin resultados" Description="No hay gestiones que coincidan con los filtros aplicados." OnAction="ClearFilters" /> }
+                else if (State.Items.Count == 0)
+                { <EmptyState Title="Todavía no hay gestiones" /> }
+                else
+                { <GestionesList @ref="List" Items="State.Items" SelectedId="Selected?.Id" OnSelect="SelectGestion"
+                                  OnOpen="OpenExpediente" OnEdit="EditGestion" OnMovements="GoToMovements" /> }
+            </div>
+            @if (State.Error == null)
+            { <GestionesPagination Page="State.Page" PageSize="State.PageSize" Total="State.Total" Busy="State.Loading" OnPage="ChangePage" OnPageSize="ChangePageSize" /> }
+        </section>
+        @if (Selected != null)
+        {
+            <div class="detail-host">
+                <GestionDetailDrawer @key="Selected.Id" Item="Selected" Loading="DetailLoading" Error="@DetailError"
+                                     JuzgadoNombre="@JuzgadoNombre" SecretariaNombre="@SecretariaNombre"
+                                     OnClose="CloseDetail" OnRetry="RetryDetail" OnOpen="OpenExpediente" OnEdit="EditGestion"
+                                     OnMovements="GoToMovements" OnDelete="DeleteGestion" Deleting="Deleting" />
+            </div>
+        }
+    </div>
+    </div>
+</div>

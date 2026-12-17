@@ -1,4 +1,4 @@
-﻿@inherits LayoutComponentBase
+@inherits LayoutComponentBase
 @inject NavigationManager Nav
 @inject AuthenticationStateProvider AuthStateProvider
 @using IurixBlazor.Services
@@ -139,22 +139,6 @@
             Nav.NavigateTo("/login", forceLoad: true);
             return;
         }
-
-         // 5) Registrar el callback que llamará JS -> C# cuando venza la inactividad
-        SesionInterop.OnCerrarSesionSolicitada = async () =>
-        {
-            try
-            {
-                // Opcional: asegurar que se detiene la lógica JS
-                await JS.InvokeVoidAsync("detenerInactividad");
-            }
-            catch { /* si falla JS no nos frena el logout */ }
-
-            // TODO: si tenés AuthService, lo ideal es:
-            // await AuthService.LogoutAsync();
-
-            Nav.NavigateTo("/login", forceLoad: true);
-        };
 
         // 6) Arrancar el timer de inactividad en JS
         try

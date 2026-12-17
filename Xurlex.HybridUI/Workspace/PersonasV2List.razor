@@ -1,0 +1,155 @@
+@namespace Xurlex.HybridUI.Workspace
+@using IurixBlazor.Shared.Enums
+@using Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Presupuestos
+@inherits PersonasBase
+@implements IDisposable
+@inject WorkspaceWindowService Workspace
+@inject IurixBlazor.Services.GestionesWorkspace Gestiones
+
+<div class="personas-v2">
+    <header class="list-header">
+        <div>
+            <h2>Personas</h2>
+            <small>@TotalPersonas registros</small>
+        </div>
+        <PermisoView Permiso="@Permisos.Personas.Crear">
+            <button type="button" class="btn btn-sm btn-primary" @onclick="Crear"
+                    @onpointerdown:stopPropagation @onfocusin:stopPropagation>
+                <i class="bi bi-person-plus me-1" aria-hidden="true"></i>Nueva persona
+            </button>
+        </PermisoView>
+    </header>
+    <div class="filters">
+        <label class="search">Buscar
+            <input type="search" class="form-control form-control-sm" value="@FiltroBusqueda"
+                   placeholder="Ingresá un término de búsqueda" @oninput="AlCambiarBusqueda" />
+        </label>
+        <label>Campo
+            <select class="form-select form-select-sm" value="@CampoBusqueda" @onchange="AlCambiarCampoBusqueda">
+                <option value="General">Nombre o razón social</option>
+                <option value="Email">Correo</option>
+                <option value="Domicilio">Domicilio</option>
+            </select>
+        </label>
+        <label>Tipo
+            <select class="form-select form-select-sm" value="@FiltroTipoPersona" @onchange="AlCambiarTipoPersona">
+                <option value="">Todos</option>
+                @foreach (var tipo in Enum.GetValues<TipoPersona>())
+                {
+                    <option value="@tipo">@tipo</option>
+                }
+            </select>
+        </label>
+    </div>
+    @if (ErrorCarga is not null)
+    {
+        <div class="alert alert-warning py-2" role="alert">
+            @ErrorCarga <button type="button" class="btn btn-sm btn-link" @onclick="CargarPersonas">Reintentar</button>
+        </div>
+    }
+    <div class="results" aria-busy="@CargandoPersonas">
+        <table class="table table-sm align-middle mb-0">
+            <thead><tr><th>Persona</th><th>Identificación</th><th>Contacto</th><th>Domicilio</th><th>Acciones</th></tr></thead>
+            <tbody>
+                @foreach (var persona in PersonasFiltradas)
+                {
+                    <tr @key="persona.Id" class="@(Seleccion?.Id == persona.Id ? "table-active" : null)" @onclick="() => Seleccion = persona" @ondblclick="() => Open(persona, false)">
+                        <td><button type="button" class="person-name" @onclick="() => Open(persona, false)"
+                                    @onpointerdown:stopPropagation @onfocusin:stopPropagation>@Nombre(persona)</button>
+                            <span class="type-label">@persona.Tipo</span></td>
+                        <td>@(string.IsNullOrWhiteSpace(persona.CUIT) ? persona.DNI : FormatearCUITVista(persona.CUIT))</td>
+                        <td><span class="cell-line">@persona.Email</span><small class="cell-line">@Contacto(persona)</small></td>
+                        <td><span class="cell-line">@persona.Domicilio</span><small class="cell-line">@persona.Ciudad</small></td>
+                        <td class="row-actions" @onclick:stopPropagation @ondblclick:stopPropagation>
+                            <button type="button" class="btn btn-sm btn-outline-primary" title="Abrir ficha" aria-label="Abrir ficha de @Nombre(persona)" @onclick="() => Open(persona, false)"
+                                    @onpointerdown:stopPropagation @onfocusin:stopPropagation><i class="bi bi-card-text" aria-hidden="true"></i></button>
+                            <PermisoView Permiso="@Permisos.Personas.Editar">
+                                <button type="button" class="btn btn-sm btn-outline-secondary" title="Editar" aria-label="Editar @Nombre(persona)" @onclick="() => Open(persona, true)"
+                                        @onpointerdown:stopPropagation @onfocusin:stopPropagation><i class="bi bi-pencil" aria-hidden="true"></i></button>
+                            </PermisoView>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" aria-label="Acciones adicionales" aria-expanded="@(MenuPersona == persona.Id)" @onclick="() => MenuPersona = MenuPersona == persona.Id ? null : persona.Id">···</button>
+                        </td>
+                    </tr>
+                    @if (MenuPersona == persona.Id)
+                    {
+                        <tr class="table-light"><td colspan="5"><div class="d-flex flex-wrap justify-content-end gap-2">
+                            
+                                <PermisoView Permiso="Gestiones.Ver">
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => Gestiones.ListadoPorPersona(persona.Id, Nombre(persona))">Gestiones</button>
+                                </PermisoView>
+                                <PermisoView Permiso="Presupuestos.Ver">
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => PresupuestosV2Route.AbrirPorPersona(Workspace, persona.Id, Nombre(persona))">Presupuestos</button>
+                                </PermisoView>
+                                <PermisoView Permiso="CuentasCorrientes.Ver">
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => CuentaCorrienteV2Route.AbrirPorPersona(Workspace, Cliente(persona))">Cta. corriente</button>
+                                </PermisoView>
+                                <PermisoView Permiso="Recibos.Ver"><PermisoView Permiso="Recibos.Crear"><PermisoView Permiso="Recibos.Confirmar">
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => RecibosV2Route.Nuevo(Workspace, () => Task.CompletedTask, cliente: Cliente(persona))">Nuevo recibo</button>
+                                </PermisoView></PermisoView></PermisoView>
+                            
+                            <PermisoView Permiso="@Permisos.Personas.Eliminar">
+                                <button type="button" class="btn btn-sm btn-outline-danger" title="Eliminar" aria-label="Eliminar @Nombre(persona)" @onclick="() => EliminarPersonaV2(persona)"><i class="bi bi-trash" aria-hidden="true"></i></button>
+                            </PermisoView>
+                            <PermisoView Permiso="Facturas.Ver"><PermisoView Permiso="Facturas.Crear"><PermisoView Permiso="CuentasCorrientes.Ver">
+                                <button class="btn btn-sm btn-outline-secondary" @onclick="() => FacturacionV2Route.Nueva(Workspace, Cliente(persona))">Nueva factura V2</button>
+                            </PermisoView></PermisoView></PermisoView>
+                        </div></td></tr>
+                    }
+                }
+            </tbody>
+        </table>
+        @if (CargandoPersonas) { <p class="state-text" role="status">Cargando personas…</p> }
+        else if (!PersonasFiltradas.Any() && ErrorCarga is null) { <p class="state-text">No hay personas para los filtros seleccionados.</p> }
+    </div>
+    <footer>
+        <label>Por página
+            <select class="form-select form-select-sm" value="@TamanoPagina" @onchange="AlCambiarTamanoPagina">
+                <option value="15">15</option><option value="25">25</option><option value="50">50</option><option value="100">100</option>
+            </select>
+        </label>
+        <div class="pagination-controls">
+            <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(!TienePaginaAnterior || CargandoPersonas)" @onclick="PaginaAnterior">Anterior</button>
+            <span>Página @PaginaActual de @TotalPaginas</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(!TienePaginaSiguiente || CargandoPersonas)" @onclick="PaginaSiguiente">Siguiente</button>
+        </div>
+    </footer>
+</div>
+
+@code {
+    private int? MenuPersona;
+    [CascadingParameter] private WorkspaceWindowState? OrigenAviso { get; set; }
+
+    private PersonaDto? Seleccion;
+    private static ClientePresupuesto Cliente(PersonaDto p) =>
+        new(p.Id, p.Nombre, p.Apellido, p.RazonSocial, p.CUIT, p.DNI, p.Domicilio, p.Ciudad, p.Provincia, p.CondicionIvaNombre);
+
+    private async Task EliminarPersonaV2(PersonaDto persona)
+    {
+        if (!await Workspace.ConfirmAsync("Eliminar persona", $"¿Eliminar a {Nombre(persona)}?", "Eliminar", origin: OrigenAviso)) return;
+        try
+        {
+            await PersonaService.EliminarPersonaAsync(persona.Id);
+            if (Seleccion?.Id == persona.Id) Seleccion = null;
+            Workspace.Informar("Persona eliminada.", OrigenAviso);
+            await CargarPersonas();
+        }
+        catch (InvalidOperationException ex) { Workspace.Informar(ex.Message, OrigenAviso, WorkspaceNoticeKind.Warning); }
+        catch (HttpRequestException) { Workspace.Informar("No se pudo eliminar la persona.", OrigenAviso, WorkspaceNoticeKind.Error); }
+    }
+
+    private void Crear() => Workspace.Open(new("persona", null, "Nueva persona", typeof(PersonaFicha), AllowMultiple: true));
+
+    private void Open(PersonaDto persona, bool editar)
+    {
+        var editRequest = editar ? Guid.NewGuid() : Guid.Empty;
+        var window = Workspace.Open(new("persona", persona.Id.ToString(), Nombre(persona), typeof(PersonaFicha),
+            new Dictionary<string, object> { [nameof(PersonaFicha.Id)] = persona.Id, [nameof(PersonaFicha.EditRequest)] = editRequest }));
+        if (editar && !Equals(window.Parameters[nameof(PersonaFicha.EditRequest)], editRequest))
+            Workspace.UpdateParameters(window, nameof(PersonaFicha.EditRequest), editRequest);
+    }
+
+    private static string Nombre(PersonaDto persona) => string.IsNullOrWhiteSpace(persona.RazonSocial)
+        ? $"{persona.Apellido} {persona.Nombre}".Trim() : persona.RazonSocial;
+    private static string Contacto(PersonaDto persona) => string.IsNullOrWhiteSpace(persona.Telefono) ? persona.Celular : persona.Telefono;
+}

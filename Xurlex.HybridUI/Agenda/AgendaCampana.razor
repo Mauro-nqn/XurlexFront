@@ -1,0 +1,124 @@
+@namespace Xurlex.HybridUI.Agenda
+@using IurixBlazor.Services
+@using Microsoft.AspNetCore.Components.Authorization
+@inject AgendaV2Client Api
+@inject GestionesWorkspace Ventanas
+@inject NavigationManager Nav
+@inject AuthenticationStateProvider Auth
+@implements IAsyncDisposable
+
+@if (Permitido)
+{
+    <div class="agenda-campana">
+        @if (Host is null)
+        {
+        <button type="button" class="agenda-campana-boton" title="Notificaciones de Agenda" aria-expanded="@Abierta"
+                aria-label="@($"Notificaciones, {Bandeja.NoLeidas} sin leer")" @onclick="Alternar">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 20a2 2 0 0 0 4 0" /></svg>
+            <span class="agenda-campana-texto">Notificaciones</span>
+            @if (Bandeja.NoLeidas > 0) { <strong class="agenda-contador">@(Bandeja.NoLeidas > 99 ? "99+" : Bandeja.NoLeidas.ToString())</strong> }
+        </button>
+        }
+        @if (Abierta)
+        {
+            <section class="agenda-bandeja" aria-label="Notificaciones de Agenda">
+                <header><strong>Notificaciones de Agenda</strong>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(Bandeja.NoLeidas == 0)" @onclick="() => Leer(null)">Leer todas</button>
+                </header>
+                <div class="d-flex gap-2 my-2">
+                    <button type="button" class="btn btn-sm @(!VerHistorial ? "btn-primary" : "btn-outline-primary")" @onclick="() => VerHistorial = false">Recientes</button>
+                    <button type="button" class="btn btn-sm @(VerHistorial ? "btn-primary" : "btn-outline-primary")" @onclick="() => VerHistorial = true">Historial</button>
+                </div>
+                @if (Error) { <p role="status">No se pudieron consultar las notificaciones.</p> }
+                else if (Avisos.Length == 0) { <p>Sin notificaciones recientes.</p> }
+                @foreach (var aviso in Avisos)
+                {
+                    <article @key="aviso.Id" class="@("aviso-" + aviso.Vigencia)">
+                        <button type="button" class="btn btn-sm btn-link text-start" @onclick="() => Abrir(aviso)">@(aviso.Titulo ?? "Título original no disponible")</button>
+                        <small>Compromiso: @(aviso.DiaEvento?.ToString("dd/MM/yyyy") ?? (aviso.InicioEventoUtc is { } inicio ? Fecha(inicio) : "Fecha original no disponible"))</small>
+                        <small>Aviso: @Fecha(aviso.EnviadoUtc) · @aviso.Minutos min de anticipación</small>
+                        <small>@EstadoAviso(aviso.Vigencia) · @(aviso.LeidoUtc is null ? "Sin leer" : "Leída")</small>
+                        @if (aviso.LeidoUtc is null)
+                        { <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => Leer(aviso.Id)">Marcar leída</button> }
+                    </article>
+                }
+            </section>
+        }
+    </div>
+}
+
+@code {
+    [CascadingParameter] public AgendaCampanaHost? Host { get; set; }
+    private readonly CancellationTokenSource Vida = new();
+    private AgendaBandeja Bandeja = new(0, []);
+    private bool Permitido, Abierta, Error, Cargando;
+    private Task? Bucle;
+    private bool VerHistorial;
+    private AgendaNotificacion[] Avisos => VerHistorial ? Bandeja.Historial ?? [] : Bandeja.Items;
+    private static string Fecha(DateTimeOffset fecha) => HoraHelper.FromUtcToArUnspecified(fecha).ToString("dd/MM/yyyy HH:mm");
+    private static string EstadoAviso(string vigencia) => vigencia switch
+    {
+        "cancelado" => "Cancelado", "completado" => "Completado", "reprogramado" => "Reprogramado",
+        "retirado" => "Retirado", "historico" => "Histórico sin instantánea", _ => "Vigente"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        var estado = await Auth.GetAuthenticationStateAsync();
+        Permitido = estado.User.HasClaim("Permiso", "Agenda.Ver");
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (!firstRender || !Permitido) return;
+        if (Host is not null) Host.Alternar = () => InvokeAsync(async () => { await Alternar(); StateHasChanged(); });
+        Bucle = ActualizarPeriodicamente();
+    }
+
+    private async Task ActualizarPeriodicamente()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+        try
+        {
+            do { await InvokeAsync(Cargar); }
+            while (await timer.WaitForNextTickAsync(Vida.Token));
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+    }
+
+    private async Task Alternar() { Abierta = !Abierta; if (Abierta) await Cargar(); }
+
+    private async Task Cargar()
+    {
+        if (Cargando || Vida.IsCancellationRequested) return;
+        Cargando = true;
+        try { Bandeja = await Api.NotificacionesAsync(Vida.Token); Error = false; }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        { Bandeja = new(0, []); Error = true; }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        finally { Cargando = false; if (!Vida.IsCancellationRequested) { Host?.ActualizarContador?.Invoke(Bandeja.NoLeidas); StateHasChanged(); } }
+    }
+
+    private async Task Leer(long? id)
+    {
+        try { await Api.MarcarLeidaAsync(id, Vida.Token); await Cargar(); }
+        catch (HttpRequestException) { Error = true; }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+    }
+
+    private async Task Abrir(AgendaNotificacion aviso)
+    {
+        await Leer(aviso.Id);
+        Abierta = false;
+        if (Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0] == "agenda-v2") Ventanas.AgendaEvento(aviso.AgendaId);
+        else Nav.NavigateTo($"/agenda-v2?evento={aviso.AgendaId}");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Host is not null) Host.Alternar = null;
+        Vida.Cancel();
+        if (Bucle is not null) await Bucle;
+        Vida.Dispose();
+    }
+}

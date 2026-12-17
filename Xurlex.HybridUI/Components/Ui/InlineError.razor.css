@@ -1,0 +1,4 @@
+.error { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; border: 1px solid #e2c5c1; background: #fff6f4; color: #843e35; padding: .8rem 1rem; font-size: .82rem; border-radius: 4px; margin: .75rem; }
+.error span { flex: 1; }
+button { border: 1px solid #ba8b84; border-radius: 4px; background: white; color: #843e35; padding: .3rem .6rem; font-weight: 600; }
+button:focus-visible { outline: 2px solid #843e35; outline-offset: 2px; }

@@ -1,0 +1,201 @@
+@namespace Xurlex.HybridUI.Roles
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject AuthenticationStateProvider EstadoAutorizacion
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<div class="roles-panel">
+    @if (Error is not null) { <div class="alert alert-danger py-1 mb-0" role="alert">@Error</div> }
+    <div class="roles-distribucion">
+        <aside class="roles-listado">
+            <input type="search" class="form-control form-control-sm" placeholder="Buscar roles" aria-label="Buscar roles" @bind="Busqueda" @bind:event="oninput" />
+            <select class="form-select form-select-sm" aria-label="Filtrar roles" @bind="Filtro">
+                <option value="todos">Todos</option><option value="protegidos">Protegidos</option>
+                <option value="configurables">Configurables</option><option value="libres">Sin asociados</option>
+            </select>
+            <div class="d-flex flex-wrap gap-1">
+                @if (Puede("Roles.Crear")) { <button class="btn btn-sm btn-primary" @onclick="() => Abrir(null, false)">Nuevo rol</button> }
+                <button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="RecargarAsync">Recargar</button>
+            </div>
+            <div class="roles-resultados">
+                @foreach (var item in ListaVisible)
+                {
+                    <button type="button" class="rol-opcion @(Actual?.Id == item.Id ? "seleccionado" : "")" @key="item.Id"
+                            disabled="@Ocupado" aria-pressed="@(Actual?.Id == item.Id)" @onclick="() => Seleccionar(item)">
+                        <strong>@item.Nombre</strong><small>@item.UsuariosAsociados asociados @(item.Protegido ? "· Protegido" : "")</small>
+                    </button>
+                }
+                @if (!Ocupado && !ListaVisible.Any()) { <small>No hay roles para mostrar.</small> }
+            </div>
+        </aside>
+        <div class="roles-consulta">
+            @if (Actual is { } rol)
+            {
+                <header class="roles-cabecera">
+                    <div>
+                        <h2 class="h6 mb-0">@rol.Nombre @if (rol.Protegido) { <small class="badge text-bg-secondary">Protegido</small> }</h2>
+                        @if (!string.IsNullOrWhiteSpace(rol.Descripcion)) { <div class="small">@rol.Descripcion</div> }
+                    </div>
+                    <div class="d-flex flex-wrap gap-1 align-items-center">
+                        @if (Puede("Usuarios.Ver"))
+                        {
+                            <button class="btn btn-sm btn-link" disabled="@Ocupado" @onclick="AlternarAsociadosAsync">@rol.UsuariosAsociados usuarios asociados</button>
+                        }
+                        else { <small>@rol.UsuariosAsociados usuarios asociados</small> }
+                        @if (rol.PuedeEditar && Puede("Roles.Editar")) { <button class="btn btn-sm btn-outline-primary" @onclick="() => Abrir(rol, true)">Editar</button> }
+                        @if (Puede("Roles.Crear")) { <button class="btn btn-sm btn-outline-primary" @onclick="() => Abrir(rol, false)">Duplicar</button> }
+                        @if (rol.PuedeEliminar && Puede("Roles.Eliminar")) { <button class="btn btn-sm btn-outline-danger" disabled="@Ocupado" @onclick="EliminarAsync">Eliminar</button> }
+                    </div>
+                </header>
+                @if (VerAsociados)
+                {
+                    <div class="roles-asociados">
+                        <table class="table table-sm">
+                            <thead><tr><th>Nombre y apellido</th><th>Usuario</th><th>Estado</th><th>Rol base</th><th>Excepciones</th></tr></thead>
+                            <tbody>
+                                @foreach (var usuario in Asociados.Items)
+                                {
+                                    <tr>
+                                        <td><button type="button" class="btn btn-link btn-sm p-0" @onclick="() => AbrirUsuario(usuario)">@usuario.Nombre @usuario.Apellido</button></td>
+                                        <td>@usuario.NombreUsuario</td><td>@(usuario.Activo ? "Activa" : "Inactiva")</td>
+                                        <td>@usuario.RolNombre</td><td>@usuario.Excepciones</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                        @if (Asociados.Total == 0) { <p class="small">No hay usuarios asociados.</p> }
+                        <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Asociados.Pagina <= 1)" @onclick="() => CargarAsociadosAsync(Asociados.Pagina - 1)">Anterior</button>
+                        <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Asociados.Pagina * 15 >= Asociados.Total)" @onclick="() => CargarAsociadosAsync(Asociados.Pagina + 1)">Siguiente</button>
+                    </div>
+                }
+                else
+                {
+                    <MatrizPermisos Filas="Filas(rol)" SoloLectura="true" />
+                }
+            }
+            else if (Ocupado) { <p role="status">Cargando roles…</p> }
+        </div>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private RolesV2Api Api => new(Sender);
+    private RolResumen[] Lista = [];
+    private PermisoCatalogo[] Catalogo = [];
+    [CascadingParameter] private Task<AuthenticationState>? Sesion { get; set; }
+    private System.Security.Claims.ClaimsPrincipal? Actor;
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Sesion is not null) Actor = (await Sesion).User;
+    }
+    private RolResumen? Actual;
+    private string Busqueda = "", Filtro = "todos";
+    private string? Error;
+    private bool Ocupado, VerAsociados, Desmontado;
+    private UsuariosAsociados Asociados = new([], 0, 1);
+    private bool Puede(string permiso) => Actor?.HasClaim("Permiso", permiso) == true;
+    private IEnumerable<RolResumen> ListaVisible => Lista.Where(r =>
+        (r.Nombre.Contains(Busqueda.Trim(), StringComparison.CurrentCultureIgnoreCase) ||
+            r.Descripcion?.Contains(Busqueda.Trim(), StringComparison.CurrentCultureIgnoreCase) == true) &&
+        (Filtro switch { "protegidos" => r.Protegido, "configurables" => !r.Protegido,
+            "libres" => r.UsuariosAsociados == 0, _ => true }));
+
+    private FilaPermiso[] Filas(RolResumen rol) => Catalogo.Select(p => new FilaPermiso(p,
+        rol.Permisos.Contains(p.Codigo), false, Bloqueo: rol.PermisosInmutables?.Contains(p.Codigo) == true
+            ? "Facultad esencial del rol protegido por el sistema." : null)).ToArray();
+
+    protected override async Task OnInitializedAsync() => await RecargarAsync();
+
+    private async Task RecargarAsync()
+    {
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            Actor = (await EstadoAutorizacion.GetAuthenticationStateAsync()).User;
+            if (!Puede("Roles.Ver"))
+            {
+                Lista = [];
+                Actual = null;
+                Error = "Tu cuenta no tiene autorización para consultar roles.";
+                return;
+            }
+            Catalogo = await Api.LeerAsync<PermisoCatalogo[]>("api/roles/catalogo");
+            Lista = await Api.LeerAsync<RolResumen[]>("api/roles");
+            Seleccionar(Lista.FirstOrDefault(r => r.Id == Actual?.Id) ?? Lista.FirstOrDefault());
+        }
+        catch (Exception ex) when (RolesV2Api.EsError(ex)) { Error = RolesV2Api.Mensaje(ex, "No se pudieron cargar los roles."); }
+        finally { Ocupado = false; }
+    }
+
+    private void Seleccionar(RolResumen? rol)
+    {
+        Actual = rol;
+        VerAsociados = false;
+        Asociados = new([], 0, 1);
+    }
+
+    private void Abrir(RolResumen? origen, bool editar) => Workspace.Open(new("rol-ficha",
+        editar ? origen!.Id.ToString() : null,
+        editar ? $"Editar · {origen!.Nombre}" : origen is null ? "Nuevo rol" : $"Duplicar · {origen.Nombre}",
+        typeof(RolV2Ficha), new Dictionary<string, object>
+        {
+            [nameof(RolV2Ficha.OrigenId)] = origen?.Id ?? 0,
+            [nameof(RolV2Ficha.Editar)] = editar,
+            [nameof(RolV2Ficha.Guardado)] = (Func<Task>)ActualizarListadoAsync
+        }, AllowMultiple: !editar, InitialWidth: 850));
+
+    private Task ActualizarListadoAsync() => Desmontado ? Task.CompletedTask : InvokeAsync(async () =>
+    {
+        await RecargarAsync();
+        if (!Desmontado) StateHasChanged();
+    });
+
+    private async Task EliminarAsync()
+    {
+        if (Actual is not { PuedeEliminar: true } rol || Ocupado) return;
+        Ocupado = true;
+        try
+        {
+            if (!await Workspace.ConfirmAsync("Eliminar rol", $"¿Eliminar «{rol.Nombre}»?", "Eliminar", origin: Ventana)) return;
+            await Api.EliminarAsync(rol.Id);
+            await RecargarAsync();
+            Workspace.Informar("Rol eliminado.", Ventana);
+        }
+        catch (Exception ex) when (RolesV2Api.EsError(ex)) { Error = RolesV2Api.Mensaje(ex, "No se pudo eliminar el rol."); }
+        finally { Ocupado = false; }
+    }
+
+    private async Task AlternarAsociadosAsync()
+    {
+        if (VerAsociados) VerAsociados = false;
+        else await CargarAsociadosAsync(1);
+    }
+
+    private async Task CargarAsociadosAsync(int pagina)
+    {
+        if (Ocupado || Actual is not { } rol || !Puede("Usuarios.Ver")) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            Asociados = await Api.LeerAsync<UsuariosAsociados>($"api/usuarios/paginado?rolId={rol.Id}&pagina={pagina}&tamano=15");
+            VerAsociados = true;
+        }
+        catch (Exception ex) when (RolesV2Api.EsError(ex)) { Error = RolesV2Api.Mensaje(ex, "No se pudieron consultar los asociados."); }
+        finally { Ocupado = false; }
+    }
+
+    private void AbrirUsuario(UsuarioAsociado usuario)
+    {
+        if (!Puede("Usuarios.Ver")) return;
+        Workspace.Open(new("usuario-ficha", usuario.Id.ToString(), $"{usuario.Nombre} {usuario.Apellido}",
+            typeof(UsuarioV2Ficha), new Dictionary<string, object> { [nameof(UsuarioV2Ficha.Id)] = usuario.Id,
+                [nameof(UsuarioV2Ficha.Changed)] = (Func<Task>)ActualizarListadoAsync }));
+    }
+
+    public void Dispose() => Desmontado = true;
+}

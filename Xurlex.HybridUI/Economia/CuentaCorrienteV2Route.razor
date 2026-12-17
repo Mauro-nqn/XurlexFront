@@ -1,0 +1,16 @@
+@page "/cuentas-corrientes-v2"
+@namespace Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Workspace
+@layout AdminLayout
+@attribute [Authorize(Policy = EconomiaApi.VerCuenta)]
+@inject WorkspaceWindowService Workspace
+<PageTitle>Cuenta Corriente V2</PageTitle>
+@code {
+    protected override void OnInitialized() => AbrirListado(Workspace);
+    public static void AbrirListado(WorkspaceWindowService workspace) =>
+        workspace.Open(new("cuentas-corrientes-v2", null, "Cuenta Corriente V2", typeof(CuentaCorrienteFicha), StartMaximized: true));
+    internal static void AbrirPorPersona(WorkspaceWindowService workspace, Xurlex.HybridUI.Presupuestos.ClientePresupuesto cliente) =>
+        workspace.Open(new("cuentas-corrientes-v2", $"persona-{cliente.Id}", $"Cuenta corriente · {cliente.NombreVisible}",
+            typeof(CuentaCorrienteFicha), new Dictionary<string, object> { [nameof(CuentaCorrienteFicha.ClienteInicial)] = cliente },
+            StartMaximized: true));
+}

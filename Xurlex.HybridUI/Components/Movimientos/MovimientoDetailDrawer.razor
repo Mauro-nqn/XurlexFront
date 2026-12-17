@@ -1,0 +1,175 @@
+@namespace IurixBlazor.Components.Movimientos
+@using Xurlex.HybridUI.Agenda
+@using IurixBlazor.Components.Ui
+@using IurixBlazor.Services
+@using IurixBlazor.Services.Http
+@using IurixBlazor.Shared.Helpers
+@implements IDisposable
+@inject IApiRequestSender Sender
+
+
+
+@using Xurlex.HybridUI.Workspace
+@inject GestionesWorkspace Ventanas
+<aside class="movement-drawer @(Gestion is null ? null : "in-workspace")" aria-label="Detalle del movimiento" @onkeydown="KeyDown">
+    @if (Gestion is null)
+    {
+        <header><h2>Detalle del movimiento</h2><button @ref="CloseButton" type="button" class="close" aria-label="Cerrar detalle del movimiento" @onclick="OnClose"><i class="bi bi-x-lg" aria-hidden="true"></i></button></header>
+    }
+    <div class="body">
+        @if (!string.IsNullOrWhiteSpace(ContextLabel)) { <p class="meta">@ContextLabel</p> }
+        @if (Loading) { <LoadingSkeleton Rows="5" Label="Cargando movimiento…" /> }
+        else if (Error != null) { <InlineError Message="@Error" OnRetry="Load" /> }
+        else if (Movement != null)
+        {
+            <h3>@(string.IsNullOrWhiteSpace(Movement.Titulo) ? $"Movimiento #{Movement.Id}" : Movement.Titulo)</h3>
+            <p class="meta">@HoraHelper.FromUtcToArUnspecified(Movement.Fecha).ToString("dd/MM/yyyy · HH:mm") · @Tipo</p>
+            @if (!string.IsNullOrWhiteSpace(UserName)) { <p class="meta">Usuario del escrito: @UserName</p> }
+            @if (!string.IsNullOrWhiteSpace(Movement.Detalle)) { <section><h4>Detalle</h4><p class="text-content">@Movement.Detalle</p></section> }
+            @if (!string.IsNullOrWhiteSpace(Movement.DescripcionManual)) { <section><h4>Descripción</h4><p class="text-content">@Movement.DescripcionManual</p></section> }
+            @if (!string.IsNullOrWhiteSpace(Html))
+            { <section><h4>Escrito</h4><p>@WrittenTitle</p><iframe title="Contenido del escrito" sandbox="" referrerpolicy="no-referrer" srcdoc="@SafeHtml"></iframe></section> }
+            @if (Movement.EscritoBaseId is int escritoId && EscritoVinculado is { } documento)
+            {
+                <section><h4>Escrito asociado</h4>
+                    <EscritoAsociado MovimientoId="MovimientoId" EscritoId="escritoId" Documento="documento" />
+                </section>
+            }
+            @foreach (var error in RelatedErrors) { <InlineError Message="@error" OnRetry="Load" /> }
+            <section><h4 @ref="ArchivosHeading" tabindex="-1">Archivos @(Movement.Archivos.Count > 0 ? $"({Movement.Archivos.Count})" : "")</h4>
+                @if (Movement.Archivos.Count == 0) { <p class="muted">Sin archivos.</p> }
+                @foreach (var file in Movement.Archivos)
+                {
+                    <div class="file">
+                        <span><i class="bi bi-paperclip" aria-hidden="true"></i> @file.Nombre</span>
+                        <div>
+                            <button type="button" @onclick="() => Ventanas.VerAdjunto(file)">Ver</button>
+                            @if (Path.GetExtension(file.Nombre).ToLowerInvariant() is (".rtf" or ".docx"))
+                            {
+                                <PermisoView Permiso="@Permisos.Gestiones.Editar">
+                                    <button type="button" @onclick="() => Ventanas.VerAdjunto(file, editar: true)">Editar con Collabora</button>
+                                </PermisoView>
+                            }
+                        </div>
+                    </div>
+                }
+            </section>
+            @if (Gestion is not null)
+            {
+                <PermisoView Permiso="@Permisos.Agenda.Ver">
+                    <AgendaVinculados @ref="Agendamientos" GestionId="Gestion.Id" MovimientoId="MovimientoId" TituloMovimiento="@Movement.Titulo" />
+                </PermisoView>
+            }
+        }
+    </div>
+    @if (Movement != null && Ventanas.Extensiones is not null)
+    {
+        <PermisoView Permiso="@Permisos.Gestiones.Editar">
+            <footer>
+                @if (Gestion is not null) { <button type="button" class="btn btn-sm btn-primary" @onclick="() => Ventanas.MovimientoEditor(Gestion, MovimientoId)">Editar movimiento</button> }
+                else { <a class="edit" href="@EditUrl">Editar movimiento</a> }
+            </footer>
+        </PermisoView>
+    }
+</aside>
+@code {
+    [Parameter] public int MovimientoId { get; set; }
+    [Parameter] public GestionDto? Gestion { get; set; }
+    [Parameter] public int ProcesoId { get; set; }
+    [Parameter] public string Tipo { get; set; } = "";
+    [Parameter] public string EditUrl { get; set; } = "";
+    [Parameter] public string? ContextLabel { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public (string Seccion, Guid Solicitud) Enfocar { get; set; }
+    private MovimientoDto? Movement;
+    private AgendaVinculados? Agendamientos;
+    private MovimientoContextoV2Service.EscritoVinculadoDto? EscritoVinculado;
+    private string? Html, WrittenTitle, UserName, Error;
+    private readonly List<string> RelatedErrors = [];
+    private bool Loading = true;
+    private readonly CancellationTokenSource Lifetime = new();
+    private (int Id, int Proceso, string Tipo)? Loaded;
+    private int Version;
+    private ElementReference CloseButton;
+    private ElementReference ArchivosHeading;
+    private Guid EnfoqueAplicado;
+    private string SafeHtml => "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:;\">" + Html;
+    protected override void OnInitialized() => Ventanas.MovimientosCambiados += Refrescar;
+    private void Refrescar(int gestionId)
+    {
+        if (Gestion?.Id == gestionId) _ = InvokeAsync(async () => { await Load(); StateHasChanged(); });
+    }
+    protected override Task OnParametersSetAsync()
+    {
+        var current = (MovimientoId, ProcesoId, Tipo);
+        if (Loaded == current) return Task.CompletedTask;
+        Loaded = current;
+        return Load();
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && Gestion is null) await CloseButton.FocusAsync(true);
+        if (Loading || Movement is null || Enfocar.Solicitud == EnfoqueAplicado) return;
+        EnfoqueAplicado = Enfocar.Solicitud;
+        if (Enfocar.Seccion == "archivos") await ArchivosHeading.FocusAsync();
+        else if (Agendamientos is not null) await Agendamientos.EnfocarAsync();
+    }
+    private Task KeyDown(KeyboardEventArgs e) => e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+    private async Task Load()
+    {
+        var version = ++Version;
+
+        Loading = true; Error = Html = WrittenTitle = UserName = null; RelatedErrors.Clear(); Movement = null; EscritoVinculado = null;
+        var api = new MovimientoContextoV2Service(Sender);
+        try
+        {
+            var movement = await api.GetAsync<MovimientoDto>($"api/movimiento/{MovimientoId}", Lifetime.Token);
+            if (Lifetime.IsCancellationRequested || version != Version) return;
+            if (movement == null || !MovimientoContextoV2Service.Pertenece(movement, Tipo, ProcesoId)) { Error = "El movimiento no está disponible en este expediente."; return; }
+            Movement = movement;
+            Html = movement.EscritoPersonalizadoHtml; WrittenTitle = movement.EscritoPersonalizadoTitulo;
+            Loading = false;
+            StateHasChanged();
+            if (movement.EscritoBaseId.HasValue)
+                await CargarSeccion("Escrito", $"api/collabora/desktop/movimientos/{MovimientoId}/escrito",
+                    (MovimientoContextoV2Service.EscritoVinculadoDto? escrito) => EscritoVinculado = escrito, version);
+            if (string.IsNullOrWhiteSpace(Html) && movement.EscritoBaseId is int escritoHtml &&
+                EscritoVinculado?.Formato is not ("rtf" or "docx"))
+                await CargarSeccion("Contenido del escrito", $"api/escritos/{escritoHtml}", (EscritoDto? escrito) =>
+                {
+                    Html = escrito?.ContenidoHtml;
+                    WrittenTitle = escrito?.Titulo;
+                }, version);
+            if (movement.UsuarioId is int usuarioId && usuarioId > 0)
+                await CargarSeccion("Usuario", $"api/usuarios/{usuarioId}", (UsuarioDto? user) =>
+                    UserName = user is null ? null : $"{user.Apellido} {user.Nombre}".Trim(), version, permitirAusente: true);
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
+        catch (Exception) { if (version == Version) Error = "No se pudo cargar el movimiento. Revisá la conexión y la sesión."; }
+        finally { if (!Lifetime.IsCancellationRequested && version == Version) Loading = false; }
+    }
+    private async Task CargarSeccion<T>(string seccion, string ruta, Action<T?> asignar, int version, bool permitirAusente = false)
+    {
+        try
+        {
+            var valor = await new MovimientoContextoV2Service(Sender).GetAsync<T>(ruta, Lifetime.Token,
+                permitirAusente: permitirAusente);
+            if (!Lifetime.IsCancellationRequested && version == Version) asignar(valor);
+        }
+        catch (HttpRequestException ex) when (!Lifetime.IsCancellationRequested && version == Version)
+        {
+            RelatedErrors.Add(ex.StatusCode is { } status
+                ? $"{seccion}: {ruta} respondió HTTP {(int)status}."
+                : $"{seccion}: no se pudo conectar con la API.");
+        }
+        catch (System.Text.Json.JsonException) when (!Lifetime.IsCancellationRequested && version == Version)
+        {
+            RelatedErrors.Add($"{seccion}: la respuesta de {ruta} no tiene el formato esperado.");
+        }
+        catch (OperationCanceledException) when (!Lifetime.IsCancellationRequested && version == Version)
+        {
+            RelatedErrors.Add($"{seccion}: venció el tiempo de espera de {ruta}.");
+        }
+    }
+    public void Dispose() { Ventanas.MovimientosCambiados -= Refrescar; Lifetime.Cancel(); Lifetime.Dispose(); }
+}

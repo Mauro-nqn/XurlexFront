@@ -1,0 +1,6 @@
+.agenda-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:.45rem .65rem; align-items:start; font-size:.82rem; }
+label { min-width:0; }
+label select, label input:not([type=checkbox]), textarea { margin-top:.15rem; }
+.wide { grid-column:1/-1; }
+.end { display:grid; gap:.25rem; color:#425b74; }
+.choices { display:flex; flex-wrap:wrap; gap:.35rem .75rem; }

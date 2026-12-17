@@ -1,0 +1,4 @@
+﻿.acceso-usuario { height:100%; min-height:0; display:flex; flex-direction:column; gap:.4rem; }
+.acceso-contenido { flex:1; min-height:0; overflow:auto; padding:.15rem .25rem; }
+.acceso-pie { flex:none; }
+.acceso-contenido ::deep .matriz-scroll { overflow:visible; max-height:none; }

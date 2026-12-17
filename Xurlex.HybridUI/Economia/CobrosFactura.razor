@@ -1,0 +1,108 @@
+@namespace Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Workspace
+@using Xurlex.HybridUI.Presupuestos
+@using IurixBlazor.Services.Http
+@using static Xurlex.HybridUI.Economia.FacturaSimuladaNueva
+@inject WorkspaceWindowService Workspace
+@inject IApiRequestSender Sender
+
+<section class="p-3 overflow-auto h-100">
+    <h2 class="h5">Total del comprobante @PresupuestosV2Api.Importe(Total)</h2>
+    @if (Contractual > 0) { <p>Anticipo contractual incluido · @PresupuestosV2Api.Importe(Contractual)</p> }
+    @if (Contado)
+    {
+        <div class="d-flex flex-column gap-2 mb-2">
+            @foreach (var pago in Pagos)
+            {
+                <div class="d-flex flex-wrap align-items-end gap-2" @key="pago">
+                    <label>Medio <select class="form-select form-select-sm" @bind="pago.Medio">
+                        <option value="0">Seleccioná</option>
+                        @foreach (var medio in Medios) { <option value="@medio.Id">@medio.Nombre</option> }
+                    </select></label>
+                    <label>Importe <input class="form-control form-control-sm" inputmode="decimal" @bind="pago.Texto" @bind:event="oninput" /></label>
+                    <label>Referencia <input class="form-control form-control-sm" maxlength="200" @bind="pago.Referencia" /></label>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => Pagos.Remove(pago)">Quitar</button>
+                </div>
+            }
+            @if (Medios.Length > 0 && Pagos.Count < 20)
+            { <button type="button" class="btn btn-sm btn-outline-secondary align-self-start" @onclick="() => Pagos.Add(new())">Agregar pago</button> }
+            else if (Medios.Length == 0) { <small>Para registrar fondos nuevos se requiere permiso de confirmación de recibos y un medio activo.</small> }
+        </div>
+    }
+    @if (Creditos.Length > 0)
+    {
+        <table class="table table-sm align-middle mb-1">
+            <thead><tr><th>Recibo</th><th>Fecha</th><th>Original</th><th>Imputado</th><th>Reservado</th><th>Disponible</th><th>Aplicar</th></tr></thead>
+            <tbody>
+                @foreach (var credito in Creditos)
+                {
+                    <tr @key="credito.Recibo.Id">
+                        <th>#@credito.Recibo.Id</th><td>@credito.Recibo.Fecha.ToString("dd/MM/yyyy")</td>
+                        <td>@PresupuestosV2Api.Importe(credito.Recibo.Total)</td>
+                        <td>@PresupuestosV2Api.Importe(credito.Recibo.Imputado ?? 0)</td>
+                        <td>@PresupuestosV2Api.Importe(credito.Recibo.Reservado)</td>
+                        <td>@PresupuestosV2Api.Importe(credito.Disponible)</td>
+                        <td><input class="form-control form-control-sm" aria-label="Importe a aplicar" inputmode="decimal"
+                            disabled="@(credito.Disponible <= 0)" @bind="credito.Texto" @bind:event="oninput" /></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+    <p class="small mb-0">Anticipos @PresupuestosV2Api.Importe(TotalAnticipos) · Fondos nuevos @PresupuestosV2Api.Importe(FondosNuevos) · Pendiente @PresupuestosV2Api.Importe(Total - TotalAnticipos - FondosNuevos)</p>
+    @if (CreditosTotal > CreditosPagina * 25)
+    { <button type="button" class="btn btn-sm btn-link" disabled="@CargandoCreditos" @onclick="() => CargarAnticiposAsync(CreditosPagina + 1)">Ver más recibos</button> }
+
+    @if (!Valido)
+    {
+        <p class="small text-danger">Revisá los importes disponibles y los medios. Podés usar hasta 25 anticipos.
+            @(Contado ? "El contado requiere cubrir el total exacto." : "La aplicación no puede superar el total.")</p>
+    }
+    <p role="alert">@Error</p>
+    <button class="btn btn-secondary" @onclick="Cerrar">Cancelar</button>
+    <button class="btn btn-primary" disabled="@(!Valido || CargandoCreditos)" @onclick="Aceptar">Confirmar selección</button>
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceWindowState Ventana { get; set; } = default!;
+    [Parameter] public int PersonaId { get; set; }
+    [Parameter] public decimal Contractual { get; set; }
+    [Parameter] public decimal Total { get; set; }
+    [Parameter] public bool Contado { get; set; }
+    [Parameter] public int CreditosPagina { get; set; }
+    [Parameter] public int CreditosTotal { get; set; }
+    [Parameter] public CreditoAplicable[] Creditos { get; set; } = [];
+    [Parameter] public List<PagoNuevo> Pagos { get; set; } = [];
+    [Parameter] public (int Id, string Nombre)[] Medios { get; set; } = [];
+    [Parameter] public Func<CobrosFactura, Task<bool>> Confirmar { get; set; } = default!;
+    private string? Error;
+    private bool CargandoCreditos;
+    private decimal TotalAnticipos => Contractual + Creditos.Sum(c => c.Importe);
+    private decimal FondosNuevos => Contado ? Pagos.Sum(p => p.Importe) : 0;
+    private bool Valido => Creditos.Count(c => c.Importe > 0) <= 25 && Pagos.Count <= 20 && Creditos.All(c => string.IsNullOrWhiteSpace(c.Texto) ||
+        c.Importe > 0 && c.Importe <= c.Disponible) &&
+        (!Contado || Pagos.All(p => p.Medio > 0 && p.Importe > 0)) &&
+        (Contado ? FondosNuevos + TotalAnticipos == Total : TotalAnticipos <= Total);
+    private void Cerrar() => Workspace.Remove(Ventana);
+    private async Task Aceptar()
+    {
+        if (!Valido) return;
+        if (await Confirmar(this)) Cerrar();
+        else Error = "El comprobante cambió. Cerrá esta ventana y volvé a revisar los importes.";
+    }
+    private async Task CargarAnticiposAsync(int pagina)
+    {
+        if (CargandoCreditos) return;
+        try
+        {
+            CargandoCreditos = true;
+            var filas = await new EconomiaApi(Sender).RecibosAsync(pagina, false, CancellationToken.None, personaId: PersonaId, conCredito: true);
+            Creditos = [.. Creditos, .. filas.Items.Where(r => !Creditos.Any(c => c.Recibo.Id == r.Id)).Select(r => new CreditoAplicable(r))];
+            CreditosPagina = pagina;
+            CreditosTotal = filas.Total;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
+        { Error = "No se pudo cargar la página de anticipos."; }
+        finally { CargandoCreditos = false; }
+    }
+}

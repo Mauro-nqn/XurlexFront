@@ -1,0 +1,136 @@
+@namespace Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Workspace
+@using Xurlex.HybridUI.Presupuestos
+@using IurixBlazor.Services.Http
+@inject WorkspaceWindowService Workspace
+@inject IApiRequestSender Sender
+@inject IJSRuntime JS
+@implements IDisposable
+
+<section class="p-3 h-100 overflow-auto">
+@if (Error is not null) { <p class="alert alert-warning" role="alert">@Error</p> }
+@if (Datos is { } f)
+{
+    <header class="border-bottom pb-2 mb-2">
+        <h2 class="h5">@EconomiaApi.NumeroComprobante(f.Codigo, f.Punto, f.Numero) · @FacturacionV2Listado.Etiqueta(f.Punto, f.TieneAutorizacion, f.Descripcion, f.Letra)</h2>
+        <span>@f.Fecha.ToString("dd/MM/yyyy") · @FacturacionV2Listado.Ambiente(f.Punto, f.TieneAutorizacion)</span>
+    </header>
+    <p><strong>Emisor</strong> @f.Emisor · @f.CuitEmisor</p>
+    <p class="mb-1"><strong>Cliente</strong> @f.Cliente @(string.IsNullOrWhiteSpace(f.DocNro) ? f.DocumentoActual : f.DocNro)</p>
+    <small class="d-block mb-2">Datos actuales de Personas · IVA @(f.CondicionIvaActual ?? "Sin registrar") · @(f.DomicilioActual ?? "Sin domicilio registrado")</small>
+    @if (f.CbteAsocNro is long original)
+    {
+        <p>Comprobante asociado @EconomiaApi.NumeroComprobante(1, f.CbteAsocPtoVta ?? f.Punto, original) ·
+            @(f.Efecto == "Revertir" ? "Los conceptos pueden volver a facturarse" : "Reducción de importe")</p>
+    }
+    @if (f.TieneAutorizacion) { <p>CAE @f.Cae · Vencimiento @f.CaeFchVto?.ToString("dd/MM/yyyy")</p> }
+    <table class="table table-sm">
+        <thead class="table-light"><tr><th>Concepto</th><th>Cantidad</th><th class="text-end">Precio neto</th><th>IVA</th><th class="text-end">Total calculado</th></tr></thead>
+        <tbody>@foreach (var c in f.Conceptos) { <tr><td>@c.Descripcion</td><td title="@c.Cantidad.ToString(PresupuestosV2Api.Cultura)">@c.Cantidad.ToString("N2", PresupuestosV2Api.Cultura)</td><td class="text-end">@PresupuestosV2Api.Importe(c.Precio)</td><td>@c.Iva %</td><td class="text-end text-nowrap">@PresupuestosV2Api.Importe(TotalLinea(c))</td></tr> }</tbody>
+    </table>
+    <p class="text-end">Neto @PresupuestosV2Api.Importe(f.Neto) · IVA @PresupuestosV2Api.Importe(f.Iva) · <strong>Total @PresupuestosV2Api.Importe(f.Total)</strong></p>
+    @if (f.Debitos is [var debito] && debito.Importe == f.Total)
+    { <p>Imputado @PresupuestosV2Api.Importe(debito.Imputado) · Pendiente @PresupuestosV2Api.Importe(debito.Importe - debito.Imputado)</p> }
+    <PermisoView Permiso="Recibos.Ver">
+        @foreach (var recibo in f.Recibos ?? [])
+        {
+            <p class="mb-1"><button class="btn btn-sm btn-link" @onclick="() => RecibosV2Route.Ver(Workspace, recibo.Id)">Recibo #@recibo.Id</button>
+                @PresupuestosV2Api.Importe(recibo.Importe)</p>
+        }
+    </PermisoView>
+    @if (f.Debitos is [var cargo] && cargo.Importe > cargo.Imputado)
+    {
+        <PermisoView Permiso="Recibos.Ver"><PermisoView Permiso="Recibos.Crear"><PermisoView Permiso="Recibos.Confirmar"><PermisoView Permiso="CuentasCorrientes.Editar"><PermisoView Permiso="CuentasCorrientes.Ver">
+            <button class="btn btn-sm btn-outline-primary" @onclick="() => RegistrarCobro(f)">Registrar cobro</button>
+        </PermisoView></PermisoView></PermisoView></PermisoView></PermisoView>
+    }
+    @if (f.Anulado) { <p role="status">Anulado mediante nota de crédito interna.</p> }
+    @if (!string.IsNullOrWhiteSpace(f.Observaciones)) { <p>@f.Observaciones</p> }
+    <PermisoView Permiso="Facturas.Crear"><PermisoView Permiso="CuentasCorrientes.Ver"><PermisoView Permiso="Personas.Ver">
+        <div class="d-flex flex-wrap gap-2">
+            <button class="btn btn-sm btn-outline-secondary" @onclick='() => Preparar("duplicar")'>Duplicar / Refacturar</button>
+            @if (f.PuedePrepararNota)
+            {
+                <button class="btn btn-sm btn-outline-secondary" @onclick='() => Preparar("Nota de crédito")'>Nota de crédito</button>
+                <button class="btn btn-sm btn-outline-secondary" @onclick='() => Preparar("Nota de débito")'>Nota de débito</button>
+                @if (f.Presupuestos.Length == 0)
+                {
+                    <PermisoView Permiso="Facturas.Editar">
+                        <button class="btn btn-sm btn-outline-danger" @onclick='() => Preparar("anular")'>Anular interno mediante NC</button>
+                    </PermisoView>
+                }
+            }
+        </div>
+    </PermisoView></PermisoView></PermisoView>
+    @if (f.Punto == 0 && !f.TieneAutorizacion || f.Punto > 0 && f.TieneAutorizacion)
+    {
+        <div class="d-flex gap-2">
+            <button class="btn btn-sm btn-outline-secondary" disabled="@Procesando" @onclick="() => PdfAsync(false)">Ver PDF</button>
+            <button class="btn btn-sm btn-outline-primary" disabled="@Procesando" @onclick="() => PdfAsync(true)">Descargar PDF</button>
+        </div>
+    }
+    <PermisoView Permiso="Presupuestos.Ver">
+        @foreach (var presupuesto in f.Presupuestos)
+        { <button class="btn btn-sm btn-outline-secondary" @onclick="() => PresupuestosV2Route.AbrirFicha(Workspace, presupuesto)">Presupuesto #@presupuesto</button> }
+    </PermisoView>
+}
+</section>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    private readonly CancellationTokenSource Vida = new();
+    private ComprobanteConsulta? Datos;
+    private string? Error;
+    protected override Task OnInitializedAsync() { Workspace.EconomiaModificada += ActualizarEconomia; return CargarDetalleAsync(); }
+    private async Task CargarDetalleAsync()
+    {
+        try { Datos = await new EconomiaApi(Sender).ComprobanteAsync(Id, Vida.Token); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { Error = "No se pudo consultar el comprobante."; }
+    }
+    private static decimal TotalLinea(ConceptoConsultaFactura c)
+    {
+        var neto = decimal.Round(c.Cantidad * c.Precio, 2, MidpointRounding.AwayFromZero);
+        return neto + decimal.Round(neto * c.Iva / 100, 2, MidpointRounding.AwayFromZero);
+    }
+
+    private void RegistrarCobro(ComprobanteConsulta factura)
+    {
+        var documento = factura.DocumentoActual ?? factura.DocNro ?? "";
+        var cuit = documento.Count(char.IsAsciiDigit) == 11;
+        var cliente = new ClientePresupuesto(factura.PersonaId, null, null, factura.Cliente,
+            cuit ? documento : null, cuit ? null : documento, factura.DomicilioActual, null, null, factura.CondicionIvaActual);
+        RecibosV2Route.Nuevo(Workspace, () => Task.CompletedTask, cliente: cliente, facturaId: factura.Id);
+    }
+
+    private void Preparar(string accion) => FacturacionV2Route.Nueva(Workspace, comprobanteId: Id, accion: accion);
+    private string? Pdf;
+    private bool Procesando;
+    private async Task PdfAsync(bool descargar)
+    {
+        if (Procesando || Datos is null) return;
+        Procesando = true;
+        Error = null;
+        try
+        {
+            Pdf ??= Convert.ToBase64String(await new EconomiaApi(Sender).PdfComprobanteAsync(Id, Vida.Token, electronico: Datos.TieneAutorizacion));
+            if (descargar)
+                await JS.InvokeVoidAsync("downloadFromBytes", Vida.Token, Pdf, "application/pdf", $"{(Datos.TieneAutorizacion ? "Factura" : "Interno")}_{Datos.Punto:D4}-{Datos.Numero:D8}.pdf");
+            else
+                FacturacionVisorPdf.Abrir(Workspace, $"factura-{Id}", $"Comprobante_{Datos.Punto:D4}-{Datos.Numero:D8}.pdf", Pdf);
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or JSException)
+        { Error = FacturacionVisorPdf.ErrorDocumento(e); }
+        finally { Procesando = false; }
+    }
+    private void ActualizarEconomia() => _ = InvokeAsync(async () =>
+    {
+        if (Vida.IsCancellationRequested) return;
+        Pdf = null;
+        await CargarDetalleAsync();
+        if (!Vida.IsCancellationRequested) StateHasChanged();
+    });
+    public void Dispose() { Workspace.EconomiaModificada -= ActualizarEconomia; Vida.Cancel(); Vida.Dispose(); }
+}

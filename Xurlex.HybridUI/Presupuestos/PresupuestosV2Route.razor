@@ -1,0 +1,82 @@
+@page "/presupuestos-v2"
+@page "/presupuestos-v2/{Id:int}"
+@namespace Xurlex.HybridUI.Presupuestos
+@using Xurlex.HybridUI.Workspace
+@layout AdminLayout
+@attribute [Authorize(Policy = PresupuestosV2Api.Permiso)]
+@inject WorkspaceWindowService Workspace
+<PageTitle>Presupuestos V2 | Xurlex</PageTitle>
+@code {
+    [Parameter] public int? Id { get; set; }
+    private int? anterior;
+    private bool inicializado;
+
+    public override Task SetParametersAsync(ParameterView parameters)
+    {
+        Id = parameters.TryGetValue<int?>(nameof(Id), out var id) ? id : null;
+        return base.SetParametersAsync(parameters);
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (inicializado && anterior == Id) return;
+        inicializado = true;
+        anterior = Id;
+        if (Id is { } id) AbrirFicha(Workspace, id);
+        else AbrirListado(Workspace);
+    }
+
+    public static void AbrirListado(WorkspaceWindowService workspace) =>
+        workspace.Open(new("presupuestos-v2", null, "Presupuestos V2", typeof(PresupuestosV2Listado), StartMaximized: true));
+
+    internal static void AbrirPorPersona(WorkspaceWindowService workspace, int id, string nombre) =>
+        workspace.Open(new("presupuestos-v2", $"persona-{id}", $"Presupuestos · {nombre}", typeof(PresupuestosV2Listado),
+            new Dictionary<string, object> { [nameof(PresupuestosV2Listado.PersonaId)] = id }, StartMaximized: true));
+
+    internal static WorkspaceWindowState AbrirFicha(WorkspaceWindowService workspace, int id) =>
+        workspace.Open(new("presupuesto-ficha", id.ToString(), $"Presupuesto #{id}", typeof(PresupuestoV2Ficha),
+            new Dictionary<string, object> { [nameof(PresupuestoV2Ficha.Id)] = id }, InitialWidth: 1200));
+
+    public static void AbrirAlta(WorkspaceWindowService workspace, int? origen = null) =>
+        workspace.Open(new("presupuesto-nuevo", origen?.ToString(), origen.HasValue ? $"Duplicar presupuesto #{origen}" : "Nuevo presupuesto",
+            typeof(PresupuestoV2Ficha), origen.HasValue ? new Dictionary<string, object>
+            {
+                [nameof(PresupuestoV2Ficha.OrigenId)] = origen.Value
+            } : null, AllowMultiple: true, InitialWidth: 1200));
+
+    internal static void AbrirAccion(WorkspaceWindowService workspace, int id, bool editar) =>
+        workspace.UpdateParameters(AbrirFicha(workspace, id), editar ? nameof(PresupuestoV2Ficha.ComandoEdicion) :
+            nameof(PresupuestoV2Ficha.ComandoPdf), Guid.NewGuid());
+
+    internal static void AbrirCorreo(WorkspaceWindowService workspace, int id) =>
+        workspace.Open(new("presupuesto-correo", id.ToString(), $"Enviar presupuesto #{id}", typeof(PresupuestoCorreo),
+            new Dictionary<string, object> { [nameof(PresupuestoCorreo.Id)] = id }, InitialWidth: 860));
+
+    internal static ValueTask DescargarPdfAsync(IJSRuntime js, int id, byte[] bytes, CancellationToken ct) =>
+        js.InvokeVoidAsync("downloadFromBytes", ct, Convert.ToBase64String(bytes), "application/pdf", $"Presupuesto_{id}.pdf");
+
+    internal static async Task<bool> EliminarAsync(WorkspaceWindowService workspace, WorkspaceWindowState? origen,
+        PresupuestosV2Api api, int id, CancellationToken ct)
+    {
+        if (!await workspace.ConfirmAsync("Eliminar presupuesto", $"Se eliminará el borrador #{id} y sus conceptos.",
+            "Eliminar", origin: origen, destructive: true)) return false;
+        await api.EliminarAsync(id, ct);
+        workspace.Informar("Presupuesto eliminado.", origen);
+        NotificarGuardado(workspace);
+        return true;
+    }
+
+    internal static void NotificarGuardado(WorkspaceWindowService workspace)
+    {
+        if (workspace.Windows.FirstOrDefault(v => v.Descriptor.Module == "presupuestos-v2") is { } listado)
+            workspace.UpdateParameters(listado, nameof(PresupuestosV2Listado.Refresco), Guid.NewGuid());
+    }
+
+    internal static void NotificarEnvio(WorkspaceWindowService workspace, int id)
+    {
+        NotificarGuardado(workspace);
+        if (workspace.Windows.FirstOrDefault(v => v.Descriptor.Module == "presupuesto-ficha" &&
+            v.Descriptor.Entity == id.ToString()) is { } ficha)
+            workspace.UpdateParameters(ficha, nameof(PresupuestoV2Ficha.RefrescoEnvio), Guid.NewGuid());
+    }
+}

@@ -1,0 +1,79 @@
+@namespace IurixBlazor.Components.Movimientos
+<div class="movements" role="table" aria-label="Movimientos del expediente">
+    <div role="rowgroup" class="head"><div class="movement-row" role="row"><div role="columnheader">Fecha</div><div role="columnheader">Movimiento</div><div role="columnheader">Asociados</div><div role="columnheader">Acciones</div></div></div>
+    <div role="rowgroup">
+        @foreach (var item in Items)
+        {
+            <div @key="item.Id" class="movement-row @(SelectedId == item.Id ? "selected" : "")" role="row">
+                @{ var fecha = MostrarFechaAgenda ? item.AgendaFechaAgendadaUtc ?? item.Fecha : item.Fecha; }
+                <div class="date" role="cell"><time datetime="@fecha.ToString("s")">@HoraHelper.FromUtcToArUnspecified(fecha).ToString("dd/MM/yyyy")</time><span>@HoraHelper.FromUtcToArUnspecified(fecha).ToString("HH:mm")</span></div>
+                <div class="identity" role="cell">
+                    @if (AccionesDisponibles)
+                    { <button @ref="TitleRefs[item.Id]" type="button" class="title" @onclick="() => OnView.InvokeAsync(item.Id)">@Titulo(item)</button> }
+                    else { <strong>@Titulo(item)</strong> }
+                    @if (!string.IsNullOrWhiteSpace(item.Resumen)) { <p>@item.Resumen</p> }
+                </div>
+                <div class="related" role="cell">
+                    @if (item.TieneEscrito)
+                    {
+                        if (AccionesDisponibles && OnWritten.HasDelegate)
+                        { <button type="button" @onclick="() => OnWritten.InvokeAsync(item.Id)"><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Escrito</button> }
+                        else { <span><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Escrito</span> }
+                    }
+                    @if (item.CantidadArchivos > 0)
+                    {
+                        @if (AccionesDisponibles)
+                        { <button type="button" @onclick="() => OnAttachments.InvokeAsync(item.Id)" aria-label="Ver @item.CantidadArchivos adjuntos del movimiento @item.Id"><i class="bi bi-paperclip" aria-hidden="true"></i> @item.CantidadArchivos @(item.CantidadArchivos == 1 ? "archivo" : "archivos")</button> }
+                        else { <span><i class="bi bi-paperclip" aria-hidden="true"></i> @item.CantidadArchivos @(item.CantidadArchivos == 1 ? "archivo" : "archivos")</span> }
+                    }
+                    @if (item.TieneAgenda)
+                    {
+                        if (AccionesDisponibles && OnAgenda.HasDelegate)
+                        { <button type="button" @onclick="() => OnAgenda.InvokeAsync(item.Id)"><i class="bi bi-calendar2-check" aria-hidden="true"></i> @(item.CantidadEventosAgenda > 1 ? $"{item.CantidadEventosAgenda} eventos" : "Agendado")</button> }
+                        else { <span><i class="bi bi-calendar2-check" aria-hidden="true"></i> @(item.CantidadEventosAgenda > 1 ? $"{item.CantidadEventosAgenda} eventos" : "Agendado")</span> }
+                    }
+                    @if (!item.TieneEscrito && item.CantidadArchivos == 0 && !item.TieneAgenda) { <span class="none">—</span> }
+                </div>
+                <div class="actions" role="cell">
+                    @if (AccionesDisponibles)
+                    {
+                    <button type="button" @onclick="() => OnView.InvokeAsync(item.Id)" aria-label="Ver movimiento @item.Id"><i class="bi bi-eye" aria-hidden="true"></i><span>Ver</span></button>
+                    @if (EdicionDisponible && !MostrarFechaAgenda)
+                    {
+                        <PermisoView Permiso="@Permisos.Gestiones.Editar">
+                            @if (OnEdit.HasDelegate)
+                            { <button type="button" @onclick="() => OnEdit.InvokeAsync(item.Id)" aria-label="Editar movimiento @item.Id"><i class="bi bi-pencil-square" aria-hidden="true"></i><span>Editar</span></button> }
+                            else { <a href="@($"{EditBaseUrl}/{item.Id}/editar{ContextQuery}")">Editar</a> }
+                        </PermisoView>
+                    }
+                    @if (OnDelete.HasDelegate && !MostrarFechaAgenda)
+                    {
+                        <PermisoView Permiso="@Permisos.Gestiones.Eliminar">
+                            <button type="button" @onclick="() => OnDelete.InvokeAsync(item.Id)" aria-label="Eliminar movimiento @item.Id"><i class="bi bi-trash" aria-hidden="true"></i><span>Eliminar</span></button>
+                        </PermisoView>
+                    }
+                    }
+                </div>
+            </div>
+        }
+    </div>
+</div>
+@code {
+    [Parameter] public IReadOnlyList<MovimientoListadoDto> Items { get; set; } = Array.Empty<MovimientoListadoDto>();
+    [Parameter] public EventCallback<int> OnView { get; set; }
+    [Parameter] public EventCallback<int> OnAttachments { get; set; }
+    [Parameter] public EventCallback<int> OnWritten { get; set; }
+    [Parameter] public EventCallback<int> OnAgenda { get; set; }
+    [Parameter] public EventCallback<int> OnEdit { get; set; }
+    [Parameter] public EventCallback<int> OnDelete { get; set; }
+    [Parameter] public bool EdicionDisponible { get; set; } = true;
+    [Parameter] public bool MostrarFechaAgenda { get; set; }
+    [Parameter] public string EditBaseUrl { get; set; } = "";
+    [Parameter] public string ContextQuery { get; set; } = "";
+    [Parameter] public int? SelectedId { get; set; }
+    [Parameter] public bool AccionesDisponibles { get; set; } = true;
+    private static string Titulo(MovimientoListadoDto item) => string.IsNullOrWhiteSpace(item.Titulo) ? $"Movimiento #{item.Id}" : item.Titulo;
+    private readonly Dictionary<int, ElementReference> TitleRefs = new();
+    protected override void OnParametersSet() => TitleRefs.Clear();
+    public async Task FocusMovement(int id) { if (TitleRefs.TryGetValue(id, out var element)) await element.FocusAsync(true); }
+}

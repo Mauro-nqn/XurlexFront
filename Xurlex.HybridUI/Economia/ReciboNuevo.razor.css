@@ -1,0 +1,14 @@
+.recibo-nuevo { min-height: 0; overflow: auto; }
+.recibo-nuevo > * { flex-shrink: 0; }
+.recibo-centro { margin: 0; }
+.recibo-imputaciones { margin: 0; }
+.recibo-imputaciones ::deep .table-responsive { max-height: min(28rem, 55vh); overflow: auto; }
+.recibo-imputaciones ::deep thead { position: sticky; top: 0; z-index: 1; background: var(--bs-body-bg); }
+.recibo-imputaciones input[type=number] { min-width: 6rem; }
+.recibo-medios-medio { width: 10rem; }
+.recibo-medios-importe { width: 7rem; }
+.recibo-medios-referencia { min-width: 9rem; flex: 1 1 0; }
+.recibo-observaciones { width: 100%; }
+.recibo-observaciones label { display: block; width: 100%; }
+.recibo-observaciones textarea { width: 100%; box-sizing: border-box; }
+.recibo-pie { position: sticky; bottom: 0; z-index: 2; background: var(--bs-body-bg); }

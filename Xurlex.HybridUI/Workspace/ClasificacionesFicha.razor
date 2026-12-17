@@ -1,0 +1,127 @@
+@namespace Xurlex.HybridUI.Workspace
+@using IurixBlazor.Services.Http
+@using System.Net.Http.Json
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<section class="p-3 h-100 d-flex flex-column gap-2">
+    <header class="d-flex justify-content-between border-bottom pb-2">
+        <h2 class="h5 mb-0">Clasificación de personas</h2>
+        <PermisoView Permiso="ClasificacionPersonas.Crear">
+            <button class="btn btn-sm btn-primary" disabled="@Ocupado" @onclick="Nuevo">Nuevo</button>
+        </PermisoView>
+    </header>
+    <input class="form-control form-control-sm" aria-label="Buscar clasificación" @bind="Filtro" @bind:event="oninput" />
+    <small>@Filtradas.Count() de @Filas.Length registros</small>
+    @if (Error is not null) { <p class="alert alert-warning" role="alert">@Error</p> }
+    <div class="overflow-auto">
+        <table class="table table-sm align-middle">
+            <thead class="table-light"><tr><th>Nombre</th><th>Acciones</th></tr></thead>
+            <tbody>
+            @foreach (var fila in Filtradas)
+            {
+                <tr @key="fila.Id"><td>@fila.Nombre</td><td>
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="() => Elegir(fila, false)">Ver</button>
+                    <PermisoView Permiso="ClasificacionPersonas.Editar">
+                        <button class="btn btn-sm btn-outline-primary" disabled="@Ocupado" @onclick="() => Elegir(fila, true)">Editar</button>
+                    </PermisoView>
+                    <PermisoView Permiso="ClasificacionPersonas.Eliminar">
+                        <button class="btn btn-sm btn-outline-danger" disabled="@Ocupado" @onclick="() => EliminarAsync(fila)">Eliminar</button>
+                    </PermisoView>
+                </td></tr>
+            }
+            </tbody>
+        </table>
+    </div>
+    @if (Seleccion is { } actual)
+    {
+        <fieldset class="border rounded p-2" disabled="@Ocupado">
+            <legend class="h6">@(actual.Id == 0 ? "Nueva clasificación" : Editando ? "Editar clasificación" : "Consultar clasificación")</legend>
+            <label class="d-block mb-2">Nombre <input class="form-control form-control-sm" maxlength="120" readonly="@(!Editando)" @bind="Nombre" /></label>
+            @if (Editando)
+            {
+                <button class="btn btn-sm btn-primary" disabled="@(string.IsNullOrWhiteSpace(Nombre))" @onclick="GuardarAsync">Guardar</button>
+            }
+            <button class="btn btn-sm btn-outline-secondary" @onclick="() => Seleccion = null">@(Editando ? "Cancelar" : "Cerrar consulta")</button>
+        </fieldset>
+    }
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private const string Ruta = "api/clasificacionpersona";
+    private sealed record Clasificacion(int Id, string Nombre);
+    private sealed record RespuestaError(string? Error);
+    private readonly CancellationTokenSource Vida = new();
+    private Clasificacion[] Filas = [];
+    private Clasificacion? Seleccion;
+    private string Filtro = "", Nombre = "";
+    private string? Error;
+    private bool Editando, Ocupado;
+    private IEnumerable<Clasificacion> Filtradas => Filas.Where(f => f.Nombre.Contains(Filtro.Trim(), StringComparison.CurrentCultureIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Ventana is not null)
+        {
+            Ventana.CloseGuard.Busy = () => Ocupado;
+            Ventana.CloseGuard.HasChanges = () => Editando && Seleccion is { } actual && Nombre != actual.Nombre;
+        }
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        try
+        {
+            using var r = await Sender.SendAsync(HttpMethod.Get, Ruta, cancellationToken: Vida.Token);
+            r.EnsureSuccessStatusCode();
+            Filas = (await r.Content.ReadFromJsonAsync<Clasificacion[]>(cancellationToken: Vida.Token) ?? []).OrderBy(f => f.Nombre).ToArray();
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException)
+        { Error = "No se pudo consultar el catálogo."; }
+    }
+
+    private void Nuevo() => Elegir(new(0, ""), true);
+    private void Elegir(Clasificacion fila, bool editar) { Seleccion = fila; Editando = editar; Nombre = fila.Nombre; Error = null; }
+
+    private Task GuardarAsync() => Seleccion is not { } s ? Task.CompletedTask :
+        CambiarAsync(s.Id == 0 ? HttpMethod.Post : HttpMethod.Patch, s.Id, new Clasificacion(s.Id, Nombre.Trim()));
+
+    private async Task EliminarAsync(Clasificacion fila)
+    {
+        if (!await Workspace.ConfirmAsync("Eliminar clasificación", fila.Nombre, "Eliminar", origin: Ventana)) return;
+        await CambiarAsync(HttpMethod.Delete, fila.Id, null);
+    }
+
+    private async Task CambiarAsync(HttpMethod metodo, int id, Clasificacion? contenido)
+    {
+        if (Ocupado) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            using var r = await Sender.SendAsync(metodo, id == 0 ? Ruta : $"{Ruta}/{id}",
+                contenido is null ? null : JsonContent.Create(contenido), Vida.Token);
+            if (!r.IsSuccessStatusCode)
+            {
+                Error = r.StatusCode == System.Net.HttpStatusCode.Conflict
+                    ? (await r.Content.ReadFromJsonAsync<RespuestaError>(cancellationToken: Vida.Token))?.Error
+                    : "No se pudo modificar la clasificación.";
+                return;
+            }
+            Seleccion = null;
+            Workspace.PublicarCambioClasificaciones();
+            Workspace.Informar("Clasificación actualizada.", Ventana);
+            await CargarAsync();
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException)
+        { Error = "No se pudo modificar la clasificación."; }
+        finally { Ocupado = false; }
+    }
+
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

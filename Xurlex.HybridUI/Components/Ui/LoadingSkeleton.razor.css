@@ -1,0 +1,4 @@
+.skeleton-row { display: flex; gap: 1.2rem; padding: 1.1rem 1rem; border-bottom: 1px solid #edf0f4; }
+.skeleton-row span { display: block; background: #e7ecf1; border-radius: 3px; height: 18px; width: 20%; }
+.skeleton-row .long { width: 48%; }
+.skeleton-row .short { width: 14%; }

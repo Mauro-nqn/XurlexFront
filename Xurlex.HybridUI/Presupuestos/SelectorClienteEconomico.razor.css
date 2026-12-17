@@ -1,0 +1,12 @@
+﻿.selector-cliente { position:relative; }
+.ficha-cliente { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem 1.1rem; margin-bottom:.2rem; }
+.ficha-cliente > div { display:grid; }
+.ficha-cliente small,.resultados-cliente small { color:#475f77; display:block; }
+.resultados-cliente { position:absolute; z-index:5; top:100%; inset-inline:0; max-width:38rem; background:white; border:1px solid #b5c6d8; border-radius:.3rem; box-shadow:0 .3rem .8rem #1f38522a; }
+.resultados-cliente ul { list-style:none; padding:0; margin:0; max-height:12rem; overflow:auto; }
+.resultados-cliente li { cursor:pointer; padding:.3rem .6rem; border-bottom:1px solid #e3ebf2; }
+.resultados-cliente li:hover,.resultados-cliente .elegido { background:#e4eef9; color:#173e65; }
+
+.ficha-compacta { display:grid; line-height:1.25; gap:.12rem; overflow-wrap:anywhere; }
+.ficha-compacta small { color:var(--bs-secondary-color); font-size:.77rem; }
+.selector-compacto .resultados-cliente { z-index:4; }

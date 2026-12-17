@@ -1,0 +1,11 @@
+@page "/parametros-v2/judiciales"
+@namespace Xurlex.HybridUI.Workspace
+@layout AdminLayout
+@attribute [Authorize(Policy = "Roles.Editar")]
+@inject WorkspaceWindowService Workspace
+
+@code {
+    protected override void OnParametersSet() => Abrir(Workspace);
+    public static void Abrir(WorkspaceWindowService workspace) =>
+        workspace.Open(new("parametros-judiciales-v2", null, "Parámetros judiciales", typeof(ParametrosJudicialesFicha), InitialWidth: 1050));
+}

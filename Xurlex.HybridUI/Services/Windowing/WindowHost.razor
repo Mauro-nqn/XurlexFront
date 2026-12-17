@@ -1,0 +1,25 @@
+@namespace IurixBlazor.Services.Windowing
+@using IurixBlazor.Services.Windowing
+@inject WindowService Windows
+@implements IDisposable
+
+<div class="win-host">
+    @foreach (var w in Windows.Windows)
+    {
+        <IurixBlazor.Services.Windowing.FloatingWindow @key="w.Id" Item="w" />
+    }
+</div>
+
+<!--Este es el task bar de abajo donde se mantienen las ventanas minimizadas-->
+@if (Windows.Windows.Any(w => w.IsMinimized))
+{
+    <Taskbar />
+}
+
+@code {
+    protected override void OnInitialized() => Windows.OnChanged += Actualizar;
+
+    private void Actualizar() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Windows.OnChanged -= Actualizar;
+}

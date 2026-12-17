@@ -1,0 +1,13 @@
+@inject WorkspaceWindowService Workspace
+
+<div style="position:absolute;top:8px;left:240px">
+    <button type="button" id="test-cascade" @onclick="() => Workspace.Organizar(700, 300, false)">Cascada</button>
+    <button type="button" id="test-tile" @onclick="() => Workspace.Organizar(700, 300, true)">Mosaico</button>
+</div>
+<WorkspaceHost />
+
+@code {
+    protected override void OnInitialized() =>
+        Workspace.Open(new("list", null, "Listado", typeof(TestPane), StartMaximized: true,
+            Parameters: new Dictionary<string, object> { [nameof(TestPane.IsList)] = true }));
+}

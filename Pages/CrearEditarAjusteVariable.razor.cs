@@ -1,4 +1,4 @@
-﻿using IurixBlazor.Services;
+using IurixBlazor.Services;
 using IurixBlazor.Shared.Dtos;
 using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
@@ -9,6 +9,7 @@ public class CrearEditarAjusteVariableBase : ComponentBase
     [Inject] NavigationManager Nav { get; set; } = default!;
 
     [Parameter] public int? Id { get; set; }
+    private (string Nombre, decimal Valor, bool Activa) original;
     protected AjusteVariableDto vm = new() { Clave = "", Nombre = "", ValorActual = 0, Activa = true };
 
     protected override async Task OnInitializedAsync()
@@ -16,7 +17,7 @@ public class CrearEditarAjusteVariableBase : ComponentBase
         if (Id.HasValue)
         {
             var x = await AjusteVariableSrv.ObtenerPorIdAsync(Id.Value);
-            if (x != null) vm = x;
+            if (x != null) { vm = x; original = (x.Nombre, x.ValorActual, x.Activa); }
         }
     }
 
@@ -24,11 +25,13 @@ public class CrearEditarAjusteVariableBase : ComponentBase
     {
         if (Id.HasValue)
         {
+            if ((vm.Nombre, vm.ValorActual, vm.Activa) == original) { Cancelar(); return; }
             await AjusteVariableSrv.ActualizarAsync(Id.Value, new PatchAjusteVariableDto
             {
-                Nombre = vm.Nombre,
-                ValorActual = vm.ValorActual,
-                Activa = vm.Activa
+                Revision = vm.Revision,
+                Nombre = vm.Nombre != original.Nombre ? vm.Nombre : null,
+                ValorActual = vm.ValorActual != original.Valor ? vm.ValorActual : null,
+                Activa = vm.Activa != original.Activa ? vm.Activa : null
             });
         }
         else

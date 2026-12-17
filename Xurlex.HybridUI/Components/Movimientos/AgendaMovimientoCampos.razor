@@ -1,0 +1,158 @@
+@namespace IurixBlazor.Components.Movimientos
+@using IurixBlazor.Services
+@using IurixBlazor.Shared.Enums
+@inject MovimientoContextoV2Service Api
+@inject Xurlex.HybridUI.Workspace.WorkspaceWindowService Workspace
+
+<div class="agenda-fields">
+    <label>Título <input class="form-control form-control-sm" @bind="Agenda.Titulo" @bind:after="AvisarCambio" /></label>
+    <label>Tipo de agendamiento
+        <select class="form-select form-select-sm" @bind="Agenda.TipoAgendamientoId" @bind:after="AvisarCambio">
+            <option value="">Seleccionar</option>
+            @foreach (var tipo in Tipos) { <option value="@tipo.Id">@tipo.Nombre</option> }
+        </select>
+    </label>
+    <label>Estado
+        <select class="form-select form-select-sm" @bind="Agenda.EstadoAgenda" @bind:after="AvisarCambio">
+            @foreach (var estado in Enum.GetValues<EstadoAgenda>()) { <option value="@estado">@estado</option> }
+        </select>
+    </label>
+    <label>Fecha y hora (Argentina)
+        <InputDateTime class="form-control form-control-sm" @bind-Value="Inicio" @bind-Value:after="NotificarInicio" />
+    </label>
+    <label>Duración en minutos
+        <input type="number" class="form-control form-control-sm" min="1" max="1440" @bind="Duracion" @bind:after="NotificarDuracion" />
+    </label>
+    <div class="end"><strong>Fin calculado</strong> @Fin</div>
+    <label>Responsable
+        <select class="form-select form-select-sm" @bind="Agenda.UsuarioId" @bind:after="AvisarCambio">
+            <option value="">Sin responsable</option>
+            @foreach (var u in Usuarios) { <option value="@u.Id">@Nombre(u)</option> }
+        </select>
+    </label>
+    <label>Cliente / persona
+        <select class="form-select form-select-sm" @bind="Agenda.PersonaId" @bind:after="AvisarCambio">
+            <option value="">Sin persona</option>
+            @foreach (var p in Personas) { <option value="@p.Id">@(string.IsNullOrWhiteSpace(p.RazonSocial) ? $"{p.Apellido}, {p.Nombre}" : p.RazonSocial)</option> }
+        </select>
+    </label>
+    <label>Observaciones <textarea class="form-control form-control-sm" rows="2" @bind="Agenda.Observaciones" @bind:after="AvisarCambio"></textarea></label>
+    <label>Visibilidad
+        <select class="form-select form-select-sm" value="@(Agenda.EsParaTodos ? "true" : "false")" @onchange="CambiarVisibilidad">
+            <option value="true">Todos</option><option value="false">Usuarios específicos</option>
+        </select>
+    </label>
+    @if (!Agenda.EsParaTodos)
+    {
+        <div class="wide choices" aria-label="Usuarios con acceso">
+            @foreach (var u in Usuarios)
+            {
+                <label><input type="checkbox" checked="@Agenda.UsuarioIds.Contains(u.Id)" @onchange="args => Seleccionar(u.Id, args)" /> @Nombre(u)</label>
+            }
+        </div>
+    }
+    <label class="wide"><input type="checkbox" @bind="Agenda.NotificarEmail" @bind:after="AvisarCambio" /> Aviso por email</label>
+    @if (Agenda.NotificarEmail)
+    {
+        <label>Usuario notificado
+            <select class="form-select form-select-sm" @bind="Agenda.NotificarEmailUsuarioId" @bind:after="AvisarCambio">
+                <option value="">Otro correo</option>
+                @foreach (var u in Usuarios) { <option value="@u.Id">@Nombre(u) · @u.email</option> }
+            </select>
+        </label>
+        @if (!Agenda.NotificarEmailUsuarioId.HasValue)
+        { <label>Correo destino <input type="email" class="form-control form-control-sm" @bind="Agenda.NotificarEmailTo" @bind:after="AvisarCambio" /></label> }
+        <label>Anticipación
+            <select class="form-select form-select-sm" @bind="Agenda.RecordatorioMinAntes" @bind:after="AvisarCambio">
+                <option value="">Sin recordatorio</option>
+                @foreach (var min in new[] { 10, 30, 60, 1440 }) { <option value="@min">@min min</option> }
+            </select>
+        </label>
+    }
+    <label class="wide"><input type="checkbox" checked="@Sincronizar" @onchange="CambiarGoogle" /> Sincronizar con Google al guardar</label>
+    @if (Sincronizar)
+    {
+        <label>Cuenta Google vinculada
+            <select class="form-select form-select-sm" @bind="Agenda.GoogleUsuarioId" @bind:after="LimpiarCorreoGoogle">
+                <option value="">Seleccionar usuario</option>
+                @foreach (var u in Usuarios) { <option value="@u.Id">@Nombre(u)</option> }
+            </select>
+        </label>
+    }
+    @if (Agenda.GoogleRegistrado)
+    {
+        <span class="end">Evento sincronizado@(string.IsNullOrWhiteSpace(Agenda.GoogleEmailSnapshot) ? "" : $" · {Agenda.GoogleEmailSnapshot}")</span>
+        @if (Agenda.Id > 0 && Agenda.GoogleUsuarioId.HasValue)
+        { <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@EliminandoGoogle" @onclick="EliminarGoogle">Quitar evento de Google</button> }
+    }
+    @if (ErrorGoogle is not null) { <p class="wide" role="alert">@ErrorGoogle</p> }
+    @if (Error is not null)
+    { <p role="alert" class="wide">@Error <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="Cargar">Reintentar</button></p> }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public AgendaDto Agenda { get; set; } = default!;
+    [CascadingParameter] private WorkspaceWindowState? OrigenAviso { get; set; }
+    [Parameter] public DateTime Inicio { get; set; }
+    [Parameter] public EventCallback<DateTime> InicioChanged { get; set; }
+    [Parameter] public int Duracion { get; set; }
+    [Parameter] public EventCallback<int> DuracionChanged { get; set; }
+    [Parameter] public bool Sincronizar { get; set; }
+    [Parameter] public EventCallback<bool> SincronizarChanged { get; set; }
+    [Parameter] public EventCallback OnChanged { get; set; }
+    private List<TipoAgendamientoDto> Tipos = [];
+    private List<UsuarioDto> Usuarios = [];
+    private List<PersonaDto> Personas = [];
+    private string? Error;
+    private Task AvisarCambio() => OnChanged.InvokeAsync();
+    private string? ErrorGoogle;
+    private bool EliminandoGoogle;
+    private string Fin => Duracion is >= 1 and <= 1440 && Inicio < DateTime.MaxValue.AddDays(-1)
+        ? Inicio.AddMinutes(Duracion).ToString("dd/MM/yyyy HH:mm") : "—";
+
+    protected override Task OnInitializedAsync() => Cargar();
+
+    private async Task Cargar()
+    {
+        Error = null;
+        try
+        {
+            var tipos = Api.GetAsync<List<TipoAgendamientoDto>>("api/tipoagendamiento");
+            var usuarios = Api.GetAsync<List<UsuarioDto>>("api/usuarios");
+            var personas = Api.GetAsync<List<PersonaDto>>("api/persona");
+            await Task.WhenAll(tipos, usuarios, personas);
+            Tipos = await tipos ?? [];
+            Usuarios = await usuarios ?? [];
+            Personas = await personas ?? [];
+        }
+        catch (HttpRequestException) { Error = "No se pudieron cargar los catálogos de Agenda."; }
+    }
+
+    private static string Nombre(UsuarioDto u) => $"{u.Apellido}, {u.Nombre}".Trim();
+    private Task LimpiarCorreoGoogle() { Agenda.GoogleEmailSnapshot = null; return OnChanged.InvokeAsync(); }
+    private async Task NotificarInicio() { await InicioChanged.InvokeAsync(Inicio); await OnChanged.InvokeAsync(); }
+    private Task NotificarDuracion() => DuracionChanged.InvokeAsync(Duracion);
+    private Task CambiarGoogle(ChangeEventArgs args) => SincronizarChanged.InvokeAsync(args.Value is true);
+    private async Task EliminarGoogle()
+    {
+        if (EliminandoGoogle || Agenda.GoogleUsuarioId is not int usuario || Agenda.Id <= 0) return;
+        EliminandoGoogle = true;
+        ErrorGoogle = null;
+        try
+        {
+            if (!await Workspace.ConfirmAsync("Quitar evento de Google", "El agendamiento de Xurlex se conserva.", "Quitar evento", origin: OrigenAviso)) return;
+            await Api.EliminarEventoGoogleAsync(Agenda.Id, usuario);
+            Agenda.GoogleRegistrado = false;
+            await SincronizarChanged.InvokeAsync(false);
+        }
+        catch (HttpRequestException) { ErrorGoogle = "Google no confirmó la eliminación del evento."; }
+        finally { EliminandoGoogle = false; }
+    }
+    private void CambiarVisibilidad(ChangeEventArgs args) => Agenda.EsParaTodos = args.Value?.ToString() == "true";
+    private void Seleccionar(int id, ChangeEventArgs args)
+    {
+        if (args.Value is true) { if (!Agenda.UsuarioIds.Contains(id)) Agenda.UsuarioIds.Add(id); }
+        else Agenda.UsuarioIds.Remove(id);
+    }
+}
+@using Xurlex.HybridUI.Workspace

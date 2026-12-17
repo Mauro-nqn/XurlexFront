@@ -1,0 +1,85 @@
+@namespace IurixBlazor.Components.Movimientos
+@using IurixBlazor.Services
+@using IurixBlazor.Services.Http
+@inject IApiRequestSender Sender
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<div class="document-viewer">
+    <div class="viewer-tools">
+        <button type="button" class="btn btn-sm btn-outline-primary" disabled="@(Bytes is null)" @onclick="Descargar">Descargar</button>
+        @if (Mime.StartsWith("image/", StringComparison.Ordinal))
+        {
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => Zoom = null">Ajustar</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => CambiarZoom(-25)" aria-label="Reducir zoom">−</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => CambiarZoom(25)" aria-label="Aumentar zoom">+</button>
+        }
+    </div>
+    <div class="viewer-body">
+        @if (Error is not null) { <p role="alert">@Error</p> }
+        @if (Url is null && Error is null && Bytes is null) { <p role="status">Cargando adjunto…</p> }
+        @if (Url is not null && Mime == "application/pdf")
+        {
+            <iframe src="@(Url + "#view=Fit")" title="@Archivo.Nombre"></iframe>
+        }
+        else if (Url is not null)
+        {
+            <img src="@Url" alt="@Archivo.Nombre" class="@(Zoom is null ? "fit" : null)" style="@(Zoom is int z ? $"width:{z}%" : null)" />
+        }
+        else if (Bytes is not null) { <p>El archivo está disponible para descargar.</p> }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ArchivoMovimientoDto Archivo { get; set; } = default!;
+    private readonly CancellationTokenSource Lifetime = new();
+    private IJSObjectReference? Module;
+    private byte[]? Bytes;
+    private string? Url, Error;
+    private string Mime = "";
+    private int? Zoom;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            var ct = Lifetime.Token;
+            Bytes = await new MovimientoContextoV2Service(Sender).ArchivoAsync(Archivo.Id, ct);
+            Module = await JS.InvokeAsync<IJSObjectReference>("import", ct, "./_content/Xurlex.HybridUI/js/movement-files.js");
+            Mime = Path.GetExtension(Archivo.Nombre).ToLowerInvariant() switch
+            {
+                ".pdf" => "application/pdf", ".png" => "image/png", ".jpg" or ".jpeg" => "image/jpeg",
+                ".gif" => "image/gif", ".webp" => "image/webp", _ => ""
+            };
+            if (Mime.Length > 0) Url = await Module.InvokeAsync<string>("create", ct, Bytes, Mime);
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { return; }
+        catch (Exception) { Error = "No se pudo abrir el adjunto."; }
+        if (!Lifetime.IsCancellationRequested) StateHasChanged();
+    }
+
+    private void CambiarZoom(int paso) => Zoom = Math.Clamp((Zoom ?? 100) + paso, 25, 400);
+
+    private async Task Descargar()
+    {
+        if (Bytes is not null && Module is not null)
+            await Module.InvokeVoidAsync("download", Bytes, Archivo.Nombre);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Lifetime.Cancel();
+        try
+        {
+            if (Module is not null)
+            {
+                if (Url is not null) await Module.InvokeVoidAsync("release", Url);
+                await Module.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException) { }
+        catch (OperationCanceledException) { }
+        Lifetime.Dispose();
+    }
+}

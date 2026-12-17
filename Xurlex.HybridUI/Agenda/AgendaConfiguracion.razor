@@ -1,0 +1,94 @@
+@namespace Xurlex.HybridUI.Agenda
+@attribute [Authorize(Policy = "Agenda.Ver")]
+@inject AgendaV2Client Api
+@implements IDisposable
+
+<section class="container py-3">
+    <h1 class="h4">Configuración de agenda</h1>
+    <form @onsubmit="Guardar" @onsubmit:preventDefault>
+        <fieldset disabled="@(!Listo || Ocupado)" class="row g-3">
+            <label class="col-md-4">Vista predeterminada
+                <select class="form-select" @bind="Vista">
+                    <option value="dayGridMonth">Mes</option><option value="timeGridWeek">Semana</option>
+                    <option value="timeGridDay">Día</option><option value="listWeek">Agenda</option>
+                </select>
+            </label>
+            <label class="col-md-4">Agenda inicial
+                <select class="form-select" @bind="AgendaInicial"><option value="personal">Mi agenda</option><option value="estudio">Agenda del estudio</option></select>
+            </label>
+            <label class="col-md-4">Filtro inicial de Mi agenda
+                <select class="form-select" @bind="Filtro"><option value="todos">Todos</option><option value="asignados">Para mí</option><option value="creados">Creados por mí</option></select>
+            </label>
+            <label class="col-md-3">Hora visible desde <input class="form-control" type="number" min="0" max="23" @bind="Desde" /></label>
+            <label class="col-md-3">Hora visible hasta <input class="form-control" type="number" min="1" max="24" @bind="Hasta" /></label>
+            <label class="col-md-6">Anticipación sugerida (minutos)
+                <input class="form-control" type="number" min="0" max="525600" @bind="Anticipacion" />
+            </label>
+            <div class="col-12 d-flex flex-wrap gap-3">
+                <label><input type="checkbox" @bind="Fines" /> Mostrar fines de semana</label>
+                <label><input type="checkbox" @bind="Panel" /> Mostrar panel lateral</label>
+                <label><input type="checkbox" @bind="Destacar" /> Destacar eventos según su relación conmigo</label>
+                <label><input type="checkbox" @bind="Descripcion" /> Mostrar descripción en Día y Agenda</label>
+            </div>
+            <div class="col-12 d-flex flex-wrap align-items-center gap-3">
+                <label><input type="checkbox" @bind="AbrirAlIniciar" /> Abrir Agenda automáticamente al iniciar sesión</label>
+                <label class="d-flex align-items-center gap-2">Modo de apertura
+                    <select class="form-select form-select-sm w-auto" @bind="ModoInicio" disabled="@(!AbrirAlIniciar)">
+                        <option value="maximizada">Maximizada</option>
+                        <option value="restaurada">Restaurada</option>
+                    </select>
+                </label>
+            </div>
+            <div class="col-12 d-flex gap-2">
+                <button class="btn btn-primary" type="submit">Guardar preferencias</button>
+                <button class="btn btn-outline-secondary" type="button" @onclick="Restablecer">Restablecer valores</button>
+            </div>
+        </fieldset>
+    </form>
+    @if (Mensaje is not null) { <p class="mt-2" role="status">@Mensaje</p> }
+</section>
+
+@code {
+    private readonly CancellationTokenSource Vida = new();
+    private string Vista = "", Filtro = "";
+    private int Desde, Hasta, Anticipacion;
+    private bool Mia, Fines, Panel, Destacar, Descripcion, Listo, Ocupado;
+    private bool AbrirAlIniciar, InicioMaximizado;
+    private string ModoInicio
+    {
+        get => InicioMaximizado ? "maximizada" : "restaurada";
+        set => InicioMaximizado = value == "maximizada";
+    }
+    private string? Mensaje;
+    private string AgendaInicial { get => Mia ? "personal" : "estudio"; set => Mia = value == "personal"; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { Cargar(await Api.PreferenciasAsync(Vida.Token)); Listo = true; }
+        catch (HttpRequestException) { Mensaje = "No se pudieron obtener tus preferencias."; }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+    }
+    private void Cargar(AgendaPreferencias p)
+    {
+        (Vista, Mia, Filtro, Desde, Hasta, Fines, Panel, Destacar, Descripcion, Anticipacion) =
+            (p.Vista, p.Mia, p.Filtro, p.HoraDesde, p.HoraHasta, p.FinesDeSemana, p.Panel, p.Destacar, p.Descripcion, p.Anticipacion);
+        (AbrirAlIniciar, InicioMaximizado) = (p.AbrirAlIniciar, p.InicioMaximizado);
+    }
+    private void Restablecer() { Cargar(new()); Mensaje = "Guardá los cambios para usar los valores predeterminados."; }
+    private async Task Guardar()
+    {
+        if (Ocupado || !Listo) return;
+        if (Desde >= Hasta) { Mensaje = "La hora inicial debe ser anterior a la final."; return; }
+        Ocupado = true;
+        try
+        {
+            await Api.GuardarPreferenciasAsync(new(Vista, Mia, Filtro, Desde, Hasta, Fines, Panel, Destacar, Descripcion,
+                Anticipacion, AbrirAlIniciar, InicioMaximizado), Vida.Token);
+            Mensaje = "Preferencias guardadas. Se aplicarán al abrir una nueva ventana de Agenda.";
+        }
+        catch (HttpRequestException) { Mensaje = "No se pudieron guardar las preferencias. Verificá la migración y la conexión."; }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        finally { Ocupado = false; }
+    }
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

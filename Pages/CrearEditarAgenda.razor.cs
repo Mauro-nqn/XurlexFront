@@ -1,4 +1,4 @@
-﻿using IurixBlazor.Pages;
+using IurixBlazor.Pages;
 using IurixBlazor.Services;
 using IurixBlazor.Shared.Dtos;
 using IurixBlazor.Shared.Enums;
@@ -473,7 +473,7 @@ public class CrearEditarAgendaBase : ComponentBase
         GoogleEmail = estado?.Email;
 
         //  Mejor criterio: refresh token presente => cuenta vinculada
-        GoogleVinculado = !string.IsNullOrWhiteSpace(estado?.RefreshToken);
+        GoogleVinculado = estado?.CanRefresh == true;
 
         // (opcional) si querés mostrar “expira en …”, podés leer estado.Expira
         StateHasChanged();

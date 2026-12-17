@@ -1,0 +1,30 @@
+@page "/agenda-v2"
+@namespace Xurlex.HybridUI.Agenda
+@using Xurlex.HybridUI.Workspace
+@attribute [Authorize(Policy = "Agenda.Ver")]
+@layout AdminLayout
+@inject WorkspaceWindowService Workspace
+@inject IurixBlazor.Services.GestionesWorkspace Ventanas
+
+<PageTitle>Agenda V2 | Xurlex</PageTitle>
+
+@code {
+    [SupplyParameterFromQuery(Name = "evento")] public int? EventoId { get; set; }
+    private int? EventoAbierto;
+
+    protected override void OnInitialized() => Abrir();
+
+    protected override void OnParametersSet()
+    {
+        if (EventoAbierto.HasValue && !EventoId.HasValue) Abrir();
+        if (EventoId is > 0 && EventoId != EventoAbierto) Ventanas.AgendaEvento(EventoId);
+        EventoAbierto = EventoId;
+    }
+
+    private void Abrir() => AbrirEn(Workspace);
+
+    public static WorkspaceWindowState AbrirEn(WorkspaceWindowService workspace, AgendaPreferencias? inicio = null) =>
+        workspace.Open(new("agenda-v2", null, "Agenda V2", typeof(AgendaPanel),
+            Parameters: inicio is null ? null : new Dictionary<string, object> { [nameof(AgendaPanel.PreferenciasIniciales)] = inicio },
+            StartMaximized: inicio?.InicioMaximizado ?? true, AplicarPreferenciaListados: inicio is null));
+}

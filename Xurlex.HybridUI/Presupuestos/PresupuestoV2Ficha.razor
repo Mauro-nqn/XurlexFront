@@ -1,0 +1,452 @@
+@namespace Xurlex.HybridUI.Presupuestos
+@using Xurlex.HybridUI.Economia
+@using IurixBlazor.Services.Http
+@using IurixBlazor.Shared.Enums
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@inject IJSRuntime JS
+@implements IDisposable
+
+@if (Id == 0 || EnEdicion)
+{
+    <PresupuestoEditor Id="Id" OrigenId="OrigenId" Guardado="GuardadoAsync" Cancelado="CancelarEditor" />
+}
+else
+{
+<section class="documento">
+    <header class="documento-cabecera">
+        <div><h1>Presupuesto #@Id</h1><span>@(MostrarEdicion ? "Administrar" : "Consulta")</span></div>
+        @if (Datos?.Ficha is { } encabezado)
+        {
+            <span class="badge text-bg-light border">@PresupuestosV2Api.EstadoVisible(encabezado.Estado)</span>
+        }
+    </header>
+
+    @if (VistaPdf && PdfBase64 is not null)
+    {
+        <iframe class="documento-pdf" title="@($"PDF del presupuesto {Id}")" src="@($"data:application/pdf;base64,{PdfBase64}")"></iframe>
+    }
+    else if (Datos is { } datos)
+    {
+        var p = datos.Ficha;
+        <div class="consulta-contenido">
+        @if (p.Estado is EstadoPresupuesto.Aprobado or EstadoPresupuesto.FacturadoParcial or EstadoPresupuesto.FacturadoTotal)
+        {
+            <PermisoView Permiso="Facturas.Ver"><PermisoView Permiso="CuentasCorrientes.Ver">
+                <FacturacionPresupuestoPanel Id="Id" />
+            </PermisoView></PermisoView>
+        }
+        @if (p.Estado == EstadoPresupuesto.Aprobado)
+        {
+            <SaldoComercialPanel Id="Id" Cliente="p.Cliente" />
+        }
+        @if (MostrarEdicion)
+        {
+            <section class="operaciones-presupuesto" aria-label="Operaciones de edición">
+                <PresupuestoComercialPanel Id="Id" Cambio="RefrescarComercialAsync" />
+                <div class="d-flex flex-wrap gap-2">
+                    @if (datos.PuedeEditar)
+                    { <button class="btn btn-sm btn-outline-primary" @onclick="() => EnEdicion = true">Editar campos</button> }
+
+                    <button type="button" class="btn btn-sm btn-outline-secondary" aria-expanded="@MostrarHistorial"
+                            @onclick="() => MostrarHistorial = !MostrarHistorial">Historial</button>
+                </div>
+                @if (!datos.PuedeEditar)
+                { <small>La modificación comercial directa está disponible para borradores editables.</small> }
+                @if (MostrarHistorial)
+                {
+                    <div>
+                        <strong>Referencias registradas</strong>
+                        @if (p.RevalorizadoUtc is { } ultima)
+                        { <p>Última revalorización registrada: @PresupuestosV2Api.FechaEnvioVisible(ultima.UtcDateTime)</p> }
+                        @foreach (var e in datos.Equivalencias ?? [])
+                        {
+                            <div>@e.Etiqueta · @PresupuestosV2Api.Importe(e.Valor)
+                                @if (e.VigenteDesde is { } vigencia) { <span> · Vigente desde @vigencia.ToString("dd/MM/yyyy")</span> }
+                            </div>
+                        }
+                        @if (datos.Equivalencias is not { Length: > 0 }) { <span>Sin referencias registradas.</span> }
+                    </div>
+                }
+            </section>
+        }
+        @if (MostrarEdicion && p.Estado == EstadoPresupuesto.Presupuestado &&
+             datos.Actualizacion is not (EstadoActualizacion.SinAjuste or EstadoActualizacion.Actualizado))
+        {
+            <p class="small text-warning mb-1">Revisá la cotización y el saldo ajustable.</p>
+            <button type="button" class="btn btn-sm btn-outline-primary" disabled="@CargandoPrevia" @onclick="CargarPreviaAsync">Actualizar</button>
+        }
+        @if (Previa is { } previa)
+        {
+            <PresupuestoActualizacion Datos="previa" />
+            @if (previa.Revision is not null && previa.Diferencia != 0)
+            {
+                <PermisoView Permiso="Presupuestos.Revalorizar">
+                    <button class="btn btn-sm btn-primary" disabled="@CargandoPrevia" @onclick="ConfirmarBorradorAsync">Confirmar actualización</button>
+                </PermisoView>
+            }
+            <button class="btn btn-sm btn-outline-secondary" disabled="@CargandoPrevia" @onclick="() => Previa = null">Cerrar vista previa</button>
+        }
+        @if (MostrarEnvio)
+        {
+            <section class="operaciones-presupuesto" aria-label="Historial de envíos">
+                <strong>Historial de envíos</strong>
+                <button class="btn btn-sm btn-link" disabled="@CargandoEnvios" @onclick="CargarEnviosAsync">Consultar</button>
+                @if (HistorialEnvios is { Length: 0 })
+                { <p class="small mb-0">Sin entregas detalladas. Los marcados históricos pueden no tener eventos registrados.</p> }
+                else if (HistorialEnvios is { } envios)
+                {
+                    <ul class="small mb-0">
+                        @foreach (var envio in envios)
+                        { <li @key="envio.Id">@PresupuestosV2Api.FechaEnvioVisible(envio.FechaUtc) · @envio.Medio · @envio.Operacion · @(envio.Usuario ?? $"Usuario #{envio.ActorId}")</li> }
+                    </ul>
+                }
+                <small>Una entrega anotada manualmente no confirma la recepción.</small>
+            </section>
+        }
+        @if (MostrarEnvio && p.Estado != EstadoPresupuesto.Cancelado)
+        {
+            <section class="operaciones-presupuesto d-flex flex-wrap gap-2 align-items-end" aria-label="Opciones de envío">
+                @if (PuedeEnviar)
+                { <button class="btn btn-sm btn-outline-primary" @onclick="() => PresupuestosV2Route.AbrirCorreo(Workspace, Id)">Enviar por correo</button> }
+                @if (PuedeRegistrarEnvio(p))
+                {
+                    <label>Medio
+                        <select class="form-select form-select-sm" @bind="Medio" disabled="@RegistrandoEnvio">
+                            <option>Entrega personal</option><option>WhatsApp</option><option>Otro</option>
+                        </select>
+                    </label>
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@RegistrandoEnvio" @onclick="RegistrarEnvioAsync">Registrar envío manual</button>
+                }
+            </section>
+        }
+        <div class="datos-documento">
+            <div><strong>@p.Nombre</strong><br />@p.Fecha.ToString("dd/MM/yyyy")</div>
+            <div><strong>Cliente</strong><br />@p.Cliente.NombreVisible</div>
+            <div><strong>CUIT / DNI</strong><br />@Texto(p.Cliente.Cuit) / @Texto(p.Cliente.Dni)</div>
+            <div><strong>Condición de IVA</strong><br />@Texto(p.Cliente.CondicionIva)</div>
+            <div><strong>Domicilio registrado</strong><br />@Texto(string.Join(", ", new[] { p.Cliente.Domicilio, p.Cliente.Ciudad, p.Cliente.Provincia }.Where(s => !string.IsNullOrWhiteSpace(s))))</div>
+            <div><strong>Importes expresados en</strong><br />Pesos argentinos (ARS)</div>
+            <div><strong>Gestión / responsable</strong><br />
+                @if (datos.Gestiones.Length == 0) { <span>—</span> }
+                @foreach (var g in datos.Gestiones) { <div>#@g.Id @g.Referencia · @Texto(g.Responsable)</div> }
+            </div>
+            <div><strong>Validez</strong><br />@(p.PlazoValidezDias is { } dias ? $"{dias} días" : "—")</div>
+            <div><strong>Distribución</strong><br />@(p.Distribucion ?? "Sin distribución asignada")</div>
+            <div><strong>Actualización</strong><br />@PresupuestosV2Api.ActualizacionVisible(datos.Actualizacion)</div>
+            <div><strong>Envío</strong><br />@(p.Enviado ? $"Enviado {PresupuestosV2Api.FechaEnvioVisible(p.FechaEnvio)}" : "Sin marcar")</div>
+            @if (p.RevalorizadoUtc is { } fecha)
+            {
+                <div><strong>Revalorizado</strong><br />@fecha.ToString("dd/MM/yyyy")</div>
+            }
+        </div>
+        @if (datos.AjusteMixto || datos.ReferenciasHistoricas || datos.AjusteParcial)
+        {
+            <p class="alert alert-info m-0">
+                @(datos.AjusteMixto ? "El presupuesto usa distintas variables." :
+                    datos.ReferenciasHistoricas ? "La misma variable tiene distintas referencias históricas." :
+                    "El presupuesto combina conceptos con y sin ajuste.")
+            </p>
+        }
+        <div class="documento-cuerpo">
+            <table class="table table-sm align-middle">
+                <thead><tr><th>Concepto / descripción</th><th class="text-end">Cantidad</th><th class="text-end">Precio unitario</th><th class="text-end">IVA</th><th class="text-end">Subtotal</th></tr></thead>
+                <tbody>
+                    @foreach (var item in p.Items)
+                    {
+                        <tr @key="item.Id">
+                            <th scope="row" class="fw-normal">@Texto(item.Descripcion)
+                                @if (item.Ajuste is not null)
+                                {
+                                    <small class="d-block text-secondary">@item.Ajuste · valor usado @item.VariableValorUsado?.ToString("N2", PresupuestosV2Api.Cultura)</small>
+                                }
+                            </th>
+                            <td class="text-end">@item.Cantidad.ToString("N2", PresupuestosV2Api.Cultura)</td>
+                            <td class="text-end">@PresupuestosV2Api.Importe(item.PrecioUnitario)</td>
+                            <td class="text-end">@item.Alicuota.ToString("0.##", PresupuestosV2Api.Cultura) %</td>
+                            <td class="text-end">@PresupuestosV2Api.Importe(item.Neto)</td>
+                        </tr>
+                    }
+                    @if (p.Items.Length == 0) { <tr><td colspan="5">Sin conceptos registrados.</td></tr> }
+                </tbody>
+            </table>
+        </div>
+        <div class="documento-totales">
+            <div>
+                <strong>Observaciones públicas <small>Visibles en el PDF</small></strong><p>@Texto(p.ObservacionesPublicas)</p>
+                <strong>Notas internas <small>Solo para el estudio</small></strong><p>@Texto(p.NotasInternas)</p>
+                @if (!string.IsNullOrWhiteSpace(p.Observaciones))
+                {
+                    <details><summary>Observaciones históricas excluidas del PDF</summary><p>@p.Observaciones</p></details>
+                }
+            </div>
+            <div>
+                <dl><div><dt>Subtotal</dt><dd>@PresupuestosV2Api.Importe(p.Neto)</dd></div><div><dt>IVA</dt><dd>@PresupuestosV2Api.Importe(p.Iva)</dd></div><div><dt>Total aprobado</dt><dd>@PresupuestosV2Api.Importe(p.Total)</dd></div></dl>
+            </div>
+        </div>
+        @if (datos.Equivalencias is { Length: > 0 } equivalencias)
+        {
+            <div class="consulta-equivalencias" aria-label="Equivalencia del presupuesto">
+                @if (equivalencias is [var unica])
+                {
+                    <p><strong>Importante:</strong> Este presupuesto equivale a
+                        <strong>@unica.Unidades.ToString("N2", PresupuestosV2Api.Cultura)</strong> @unica.Etiqueta
+                        tomando como referencia el valor vigente a la fecha de su emisión (@PresupuestosV2Api.Importe(unica.Valor)).
+                        <strong>El monto final a abonar quedará sujeto a actualización conforme al valor del @unica.Etiqueta vigente al momento @(datos.HastaFacturacion ? "de la facturación" : "del pago efectivo").</strong>
+                    </p>
+                }
+                else
+                {
+                    <strong>Equivalencias por variable</strong>
+                    @foreach (var e in equivalencias)
+                    {
+                        <p><strong>@e.Unidades.ToString("N2", PresupuestosV2Api.Cultura)</strong> @e.Etiqueta (@PresupuestosV2Api.Importe(e.Valor))</p>
+                    }
+                }
+                <small>Cálculo proporcional sobre el total del presupuesto.</small>
+            </div>
+        }
+        </div>
+    }
+    else if (Error is null) { <p class="px-2" role="status">Cargando presupuesto…</p> }
+
+    @if (Error is not null) { <p class="alert alert-warning m-1" role="alert">@Error</p> }
+    <footer class="documento-pie">
+        <PermisoView Permiso="@PresupuestosV2Api.Editar">
+            <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(Datos is null)"
+                    aria-expanded="@MostrarEdicion" @onclick="AlternarEdicion">@(MostrarEdicion ? "Volver a consulta" : "Administrar")</button>
+        </PermisoView>
+        @if (Datos?.Ficha is { Estado: not EstadoPresupuesto.Cancelado } ficha && (PuedeEnviar || PuedeRegistrarEnvio(ficha)))
+        {
+            <button type="button" class="btn btn-sm btn-outline-primary" aria-expanded="@MostrarEnvio"
+                    @onclick="() => { VistaPdf = false; MostrarEnvio = !MostrarEnvio; MostrarEdicion = false; }">Envío</button>
+        }
+        <PermisoView Permiso="@PresupuestosV2Api.Eliminar">
+            <button class="btn btn-sm btn-outline-danger" disabled="@(!MostrarEdicion || Datos?.PuedeEliminar != true || Eliminando)" @onclick="EliminarAsync">Eliminar</button>
+        </PermisoView>
+        <PermisoView Permiso="@PresupuestosV2Api.Crear">
+            <button class="btn btn-sm btn-outline-secondary" disabled="@(Datos?.PuedeDuplicar != true)" @onclick="() => PresupuestosV2Route.AbrirAlta(Workspace, Id)">Duplicar</button>
+        </PermisoView>
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Datos is null || Descargando)" @onclick="() => PdfAsync(mostrar: true)">@(VistaPdf ? "Volver a la ficha" : "Ver PDF")</button>
+        <button class="btn btn-sm btn-outline-primary" disabled="@(Datos is null || Descargando)" @onclick="() => PdfAsync(mostrar: false)">Descargar PDF</button>
+        <button class="btn btn-sm btn-outline-secondary ms-auto" @onclick="Cerrar">Cerrar</button>
+    </footer>
+</section>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [Parameter] public int? OrigenId { get; set; }
+    [Parameter] public Guid ComandoEdicion { get; set; }
+    [Parameter] public Guid ComandoPdf { get; set; }
+    [Parameter] public Guid RefrescoEnvio { get; set; }
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private readonly CancellationTokenSource Vida = new();
+    private PresupuestoConsulta? Datos;
+    private string? Error, PdfBase64;
+    private bool Descargando, VistaPdf, EnEdicion, RegistrandoEnvio;
+    private bool Eliminando, MostrarEdicion, MostrarEnvio, MostrarHistorial, CargandoPrevia;
+    private bool PuedeEnviar, PuedeEditarOperaciones;
+    private PreviaActualizacion? Previa;
+    [CascadingParameter] private Task<AuthenticationState>? Autorizacion { get; set; }
+
+    private bool PuedeRegistrarEnvio(PresupuestoCabecera ficha) => PuedeEditarOperaciones && !ficha.Enviado;
+
+    private void AlternarEdicion()
+    {
+        VistaPdf = false;
+
+        MostrarEdicion = !MostrarEdicion;
+        MostrarEnvio = false;
+    }
+
+    private async Task ConfirmarBorradorAsync()
+    {
+        if (CargandoPrevia || Previa?.Revision is not { } revision) return;
+        CargandoPrevia = true;
+        try
+        {
+            if (!await Workspace.ConfirmAsync("Actualizar presupuesto", "Se aplicará la cotización de la vista previa.",
+                "Actualizar", origin: Ventana, destructive: false)) return;
+            await new PresupuestosV2Api(Sender).CambiarComercialAsync(Id, "revalorizar", new { revision }, Vida.Token);
+            await RefrescarComercialAsync();
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (ValidacionPresupuestoException e) { Error = e.Message; }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
+        { Error = "No se pudo actualizar el presupuesto."; }
+        finally { CargandoPrevia = false; }
+    }
+
+    private EnvioPresupuestoFila[]? HistorialEnvios;
+    private bool CargandoEnvios;
+    private async Task CargarEnviosAsync()
+    {
+        if (CargandoEnvios) return;
+        CargandoEnvios = true;
+        try { HistorialEnvios = await new PresupuestosV2Api(Sender).HistorialEnviosAsync(Id, Vida.Token); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
+        { Error = "No se pudo consultar el historial de envíos."; }
+        finally { CargandoEnvios = false; }
+    }
+
+    private async Task CargarPreviaAsync()
+    {
+        if (CargandoPrevia) return;
+        CargandoPrevia = true;
+        Previa = null;
+        Error = null;
+        try { Previa = await new PresupuestosV2Api(Sender).PrevisualizarActualizacionAsync(Id, Vida.Token); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        { Error = PresupuestosV2Api.Mensaje(ex, "No se pudo consultar el saldo pendiente."); }
+        finally { CargandoPrevia = false; }
+    }
+
+    private string Medio = "Entrega personal";
+    private Guid Editado, PdfAbierto, EnvioActual;
+
+    private void CambioDeFacturacion() => _ = InvokeAsync(async () =>
+    {
+        if (Vida.IsCancellationRequested) return;
+        if (Id == 0 || EnEdicion || VistaPdf) return; await CargarAsync();
+        StateHasChanged();
+    });
+
+    protected override async Task OnInitializedAsync()
+    {
+        Workspace.EconomiaModificada += CambioDeFacturacion;
+        if (Id > 0) await CargarAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var usuario = Autorizacion is null ? null : (await Autorizacion).User;
+        PuedeEnviar = usuario?.HasClaim("Permiso", PresupuestosV2Api.Enviar) == true;
+        PuedeEditarOperaciones = usuario?.HasClaim("Permiso", PresupuestosV2Api.Editar) == true;
+        if (!PuedeEditarOperaciones) MostrarEdicion = false;
+        if (RefrescoEnvio != EnvioActual)
+        {
+            EnvioActual = RefrescoEnvio;
+            await CargarAsync();
+        }
+        if (ComandoEdicion != Editado)
+        {
+            Editado = ComandoEdicion;
+            if (PuedeEditarOperaciones && Datos is not null) { VistaPdf = false; MostrarEnvio = false; AlternarEdicion(); }
+        }
+        if (ComandoPdf != PdfAbierto)
+        {
+            PdfAbierto = ComandoPdf;
+            if (!EnEdicion && !VistaPdf) await PdfAsync(mostrar: true);
+            else if (EnEdicion) Workspace.Informar("Guardá o cancelá la edición para ver el PDF.", Ventana);
+        }
+    }
+
+    private async Task EliminarAsync()
+    {
+        if (Eliminando || Datos?.PuedeEliminar != true) return;
+        Eliminando = true;
+        try { if (await PresupuestosV2Route.EliminarAsync(Workspace, Ventana, new(Sender), Id, Vida.Token)) Cerrar(); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (ValidacionPresupuestoException ex) { Error = ex.Message; }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        { Error = PresupuestosV2Api.Mensaje(ex, "No se pudo eliminar el presupuesto."); }
+        finally { Eliminando = false; }
+    }
+
+    private async Task RefrescarComercialAsync()
+    {
+        await CargarAsync();
+        PresupuestosV2Route.NotificarGuardado(Workspace);
+    }
+
+    private async Task CargarAsync()
+    {
+        Error = null;
+        Previa = null;
+        try { Datos = await new PresupuestosV2Api(Sender).ConsultarAsync(Id, Vida.Token); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        {
+            Error = PresupuestosV2Api.Mensaje(ex, "No se pudo consultar el presupuesto.");
+        }
+    }
+
+    private async Task PdfAsync(bool mostrar)
+    {
+        if (Datos is null || Descargando) return;
+        if (mostrar && VistaPdf)
+        {
+            VistaPdf = false;
+            PdfBase64 = null;
+            return;
+        }
+        Descargando = true;
+        Error = null;
+        try
+        {
+            var bytes = await new PresupuestosV2Api(Sender).PdfAsync(Id, Vida.Token);
+            if (mostrar)
+            {
+                PdfBase64 = Convert.ToBase64String(bytes.Bytes);
+                VistaPdf = true;
+            }
+            else
+                await PresupuestosV2Route.DescargarPdfAsync(JS, Id, bytes.Bytes, Vida.Token);
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or JSException)
+        {
+            Error = PresupuestosV2Api.Mensaje(ex, "No se pudo descargar el PDF.");
+        }
+        finally { Descargando = false; }
+    }
+
+    private static string Texto(string? texto) => string.IsNullOrWhiteSpace(texto) ? "—" : texto;
+    private async Task RegistrarEnvioAsync()
+    {
+        if (RegistrandoEnvio || Datos?.Ficha.Enviado != false) return;
+        RegistrandoEnvio = true;
+        try
+        {
+            if (!await Workspace.ConfirmAsync("Registrar envío", "Registrar que el presupuesto ya fue enviado al cliente por otro medio.",
+                "Registrar", origin: Ventana, destructive: false)) return;
+            await new PresupuestosV2Api(Sender).RegistrarEnvioAsync(Id, Medio, Vida.Token);
+            await CargarAsync();
+            PresupuestosV2Route.NotificarGuardado(Workspace);
+            Workspace.Informar("Envío registrado.", Ventana);
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (ValidacionPresupuestoException ex) { Error = ex.Message; }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        { Error = PresupuestosV2Api.Mensaje(ex, "No se pudo registrar el envío."); }
+        finally { RegistrandoEnvio = false; }
+    }
+    private void CancelarEditor()
+    {
+        if (Id == 0) Cerrar();
+        else EnEdicion = false;
+    }
+
+    private async Task GuardadoAsync(int id)
+    {
+        PresupuestosV2Route.NotificarGuardado(Workspace);
+        if (Id == 0)
+        {
+            Cerrar();
+            Workspace.Informar("Presupuesto guardado.", PresupuestosV2Route.AbrirFicha(Workspace, id));
+        }
+        else
+        {
+            EnEdicion = false;
+            await CargarAsync();
+            Workspace.Informar("Presupuesto guardado.", Ventana);
+        }
+    }
+
+    private void Cerrar() { if (Ventana is { } ventana) Workspace.Remove(ventana); }
+    public void Dispose() { Workspace.EconomiaModificada -= CambioDeFacturacion; Vida.Cancel(); Vida.Dispose(); }
+}

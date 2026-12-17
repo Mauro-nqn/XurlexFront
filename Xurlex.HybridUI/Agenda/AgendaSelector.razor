@@ -1,0 +1,81 @@
+@namespace Xurlex.HybridUI.Agenda
+@using Xurlex.HybridUI.Workspace
+@implements IDisposable
+@inject AgendaV2Client Api
+@inject WorkspaceWindowService Workspace
+
+<div class="agenda-selector">
+    <form class="input-group input-group-sm" @onsubmit="Buscar" @onsubmit:preventDefault>
+        <input class="form-control" aria-label="Buscar" maxlength="150" @bind="Texto" placeholder="Buscar…" />
+        <button class="btn btn-outline-primary" disabled="@Cargando">Buscar</button>
+    </form>
+    @if (Error is not null) { <p class="text-danger mb-0" role="alert">@Error</p> }
+    @if (Cargando) { <p class="mb-0" role="status">Cargando…</p> }
+    else if (Items.Length == 0 && Error is null) { <p class="mb-0">Sin resultados.</p> }
+    <div @key="(Pagina, Filtro)" class="list-group agenda-selector-resultados">
+        @foreach (var item in Items)
+        {
+            <button type="button" class="list-group-item list-group-item-action py-1" disabled="@Cargando"
+                    @onclick="() => Seleccionar(item)">@item.Nombre</button>
+        }
+    </div>
+    <footer class="d-flex gap-2 align-items-center">
+        <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(Cargando || Pagina <= 1)"
+                @onclick="() => Cargar(Pagina - 1)">Anterior</button>
+        <span>Página @Pagina de @TotalPaginas · @Total resultados</span>
+        <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(Cargando || Pagina >= TotalPaginas)"
+                @onclick="() => Cargar(Pagina + 1)">Siguiente</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" @onclick="Cerrar">Cancelar</button>
+    </footer>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Clase { get; set; } = "";
+    [Parameter] public int? Contexto { get; set; }
+    [Parameter, EditorRequired] public EventCallback<AgendaOpcion> AlSeleccionar { get; set; }
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+
+    private const int Tamano = 25;
+    private readonly CancellationTokenSource Vida = new();
+    private string Texto = "", Filtro = "";
+    private string? Error;
+    private AgendaOpcion[] Items = [];
+    private int Pagina = 1, Total;
+    private int TotalPaginas => Math.Max(1, (Total + Tamano - 1) / Tamano);
+    private bool Cargando;
+
+    protected override Task OnInitializedAsync() => Cargar(1);
+
+    private Task Buscar()
+    {
+        Filtro = Texto.Trim();
+        return Cargar(1);
+    }
+
+    private async Task Cargar(int pagina)
+    {
+        if (Cargando) return;
+        try
+        {
+            Cargando = true;
+            Error = null;
+            var resultado = await Api.BuscarOpcionesAsync(Clase, Filtro, Contexto, pagina, Tamano, Vida.Token);
+            Items = resultado.Items;
+            Pagina = resultado.Pagina;
+            Total = resultado.Total;
+        }
+        catch (HttpRequestException error) { Error = error.Message; }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        finally { Cargando = false; }
+    }
+
+    private async Task Seleccionar(AgendaOpcion item)
+    {
+        await AlSeleccionar.InvokeAsync(item);
+        Cerrar();
+    }
+
+    private void Cerrar() { if (Ventana is not null) Workspace.Remove(Ventana); }
+
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

@@ -1,0 +1,139 @@
+@namespace IurixBlazor.Components.Movimientos
+@using System.Net.Http.Json
+@using System.Text.Json
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject IJSRuntime JS
+@inject IurixBlazor.Services.GestionesWorkspace Gestiones
+@implements IAsyncDisposable
+
+<div class="collabora-workspace">
+    @if (Id is null && !Abierto)
+    {
+        <form @onsubmit="Abrir" @onsubmit:preventDefault>
+            <label for="@FrameName-title">Título del escrito</label>
+            <input id="@FrameName-title" class="form-control form-control-sm" maxlength="180" required @bind="Titulo" />
+            <button class="btn btn-sm btn-primary" type="submit" disabled="@Cargando">Crear escrito</button>
+        </form>
+    }
+    @if (Cargando) { <p role="status">Preparando Collabora…</p> }
+    @if (Error is not null) { <p role="alert">@Error</p> }
+    @if (!Abierto && Id is not null && Error is not null)
+    { <button class="btn btn-sm btn-outline-primary" @onclick="Abrir">Reintentar</button> }
+    <iframe @ref="Frame" name="@FrameName" title="Editor de documentos Collabora" referrerpolicy="no-referrer" hidden="@(!Abierto && !Cargando)"></iframe>
+</div>
+
+@code {
+    [Parameter] public string Tipo { get; set; } = "escritos";
+    [Parameter] public int? Id { get; set; }
+    [Parameter] public int? MovimientoId { get; set; }
+    [Parameter] public bool Editar { get; set; } = true;
+    [Parameter] public int? GestionId { get; set; }
+    [Parameter] public int? ModeloId { get; set; }
+    [Parameter] public string? TituloInicial { get; set; }
+    [CascadingParameter] private WorkspaceWindowState Window { get; set; } = default!;
+    private readonly string FrameName = $"collabora-{Guid.NewGuid():N}";
+    private ElementReference Frame;
+    private IJSObjectReference? Module;
+    private bool Cargando, Abierto;
+    private string? Titulo, Error;
+    private readonly CancellationTokenSource Lifetime = new();
+    private sealed record Pase(int Id, string ActionUrl, string AccessToken, long AccessTokenTtl);
+
+    protected override void OnInitialized() => Titulo = TituloInicial;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        Window.CloseGuard.Busy = () => Cargando;
+        Window.CloseGuard.HasChanges = () => (Editar && Abierto) || (!Abierto && !string.IsNullOrWhiteSpace(Titulo));
+        if (Id.HasValue) await Abrir();
+    }
+
+    private async Task Abrir()
+    {
+        if (Cargando || Abierto) return;
+        Cargando = true;
+        Error = null;
+        StateHasChanged();
+        try
+        {
+            using var response = await Sender.SendAsync(HttpMethod.Post, "api/collabora/desktop/sesion",
+                JsonContent.Create(new { Tipo, Id, Titulo, Editar, MovimientoId, ModeloId }), Lifetime.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                Error = $"No se pudo abrir el documento en POST /api/collabora/desktop/sesion (HTTP {(int)response.StatusCode}).";
+                if ((int)response.StatusCode == 503 && response.Content.Headers.ContentType?.MediaType == "application/json")
+                {
+                    var problema = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: Lifetime.Token);
+                    if (problema.ValueKind == JsonValueKind.Object && problema.TryGetProperty("codigo", out var codigo))
+                    {
+                        if (codigo.GetString() == "collabora_plantilla_no_instalada")
+                            Error = "La plantilla DOCX no está instalada en la API.";
+                        if (codigo.GetString() == "collabora_configuracion_incompleta")
+                        {
+                            var claves = new List<string>();
+                            if (problema.TryGetProperty("servidorConfigurado", out var servidor) && servidor.ValueKind == JsonValueKind.False)
+                                claves.Add("Collabora:ServerUrl");
+                            if (problema.TryGetProperty("wopiConfigurado", out var wopi) && wopi.ValueKind == JsonValueKind.False)
+                                claves.Add("Collabora:WopiBaseUrl");
+                            Error = $"Configuración de Collabora incompleta o inválida en la API: {string.Join(", ", claves)}.";
+                        }
+                    }
+                }
+                if ((int)response.StatusCode == 404 && response.Content.Headers.ContentType?.MediaType == "application/json")
+                {
+                    var problema = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: Lifetime.Token);
+                    if (problema.ValueKind == JsonValueKind.Object && problema.TryGetProperty("codigo", out var codigo))
+                        Error = codigo.GetString() switch
+                        {
+                            "adjunto_no_encontrado" => "El archivo adjunto no existe en esta instalación.",
+                            "escrito_no_encontrado" => "El escrito vinculado no existe en esta instalación.",
+                            "movimiento_no_encontrado" => "El movimiento ya no está disponible.",
+                            "modelo_no_encontrado" => "El modelo ya no está disponible.",
+                            _ => Error
+                        };
+                }
+                else if ((int)response.StatusCode == 409)
+                {
+                    Error = "El movimiento ya tiene un escrito asociado. Consultalo desde su ficha.";
+                    if (GestionId is int gestionEnConflicto) Gestiones.NotificarMovimientos(gestionEnConflicto);
+                }
+                if ((int)response.StatusCode == 404 && Error.Contains("POST", StringComparison.Ordinal))
+                {
+                    using var estado = await Sender.SendAsync(HttpMethod.Get, "api/collabora/desktop/estado", cancellationToken: Lifetime.Token);
+                    if ((int)estado.StatusCode == 404)
+                        Error += " La API configurada tampoco expone GET /api/collabora/desktop/estado. Verificá la versión de la API y las rutas del proxy.";
+                }
+                return;
+            }
+            var pase = await response.Content.ReadFromJsonAsync<Pase>(cancellationToken: Lifetime.Token)
+                ?? throw new InvalidOperationException();
+            var creado = !Id.HasValue;
+            Id = pase.Id;
+            if (creado && GestionId is int gestionId) Gestiones.NotificarMovimientos(gestionId);
+            Module ??= await JS.InvokeAsync<IJSObjectReference>("import", Lifetime.Token, "./_content/Xurlex.HybridUI/js/collabora-desktop.js");
+            await Module.InvokeVoidAsync("open", Lifetime.Token, Frame, pase.ActionUrl, pase.AccessToken, pase.AccessTokenTtl);
+            Abierto = true;
+        }
+        catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or JSException or InvalidOperationException or OperationCanceledException)
+        { Error = "No se pudo iniciar el editor. Revisá la conexión con Collabora."; }
+        finally { Cargando = false; StateHasChanged(); }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Window.CloseGuard.Busy = null;
+        Window.CloseGuard.HasChanges = null;
+        Lifetime.Cancel();
+        try
+        {
+            if (Module is not null) await Module.DisposeAsync();
+        }
+        catch (JSException) { }
+        catch (OperationCanceledException) { }
+        finally { Lifetime.Dispose(); }
+    }
+}

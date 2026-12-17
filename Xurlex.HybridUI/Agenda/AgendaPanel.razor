@@ -1,0 +1,404 @@
+@namespace Xurlex.HybridUI.Agenda
+@using System.Globalization
+@using Microsoft.JSInterop
+@using Microsoft.AspNetCore.Components.Authorization
+@using IurixBlazor.Shared.Enums
+@using Xurlex.HybridUI.Workspace
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject AgendaV2Client Api
+@inject WorkspaceWindowService Workspace
+@inject IurixBlazor.Services.GestionesWorkspace Gestiones
+@inject AuthenticationStateProvider Auth
+
+<div class="agenda-panel">
+    <header class="agenda-tools">
+        <div class="btn-group btn-group-sm" aria-label="Alcance">
+            <button type="button" class="btn @(Mia ? "btn-primary" : "btn-outline-primary")" @onclick="() => CambiarAlcance(true)">Mi agenda</button>
+            <button type="button" class="btn @(!Mia ? "btn-primary" : "btn-outline-primary")" @onclick="() => CambiarAlcance(false)">Agenda del estudio</button>
+        </div>
+        <PermisoView Permiso="Agenda.Crear">
+            <button type="button" class="btn btn-sm btn-primary" @onclick="() => Abrir(null)"><i class="bi bi-plus-lg" aria-hidden="true"></i> Nuevo evento</button>
+        </PermisoView>
+        <button type="button" class="btn btn-sm btn-outline-secondary agenda-panel-toggle" aria-expanded="@PanelVisible"
+                @onclick="() => PanelVisible = !PanelVisible">@(PanelVisible ? "Ocultar compromisos" : "Mostrar compromisos")</button>
+    </header>
+    <form class="agenda-filtros" @onsubmit="Recargar" @onsubmit:preventDefault>
+        <div class="agenda-busqueda">
+            @if (Mia)
+            {
+                <select class="form-select form-select-sm w-auto" aria-label="Filtro de Mi agenda"
+                        title="Para mí muestra los eventos bajo mi responsabilidad." @bind="AlcancePersonal" @bind:after="Recargar">
+                    <option value="todos">Todos</option>
+                    <option value="asignados">Para mí</option>
+                    <option value="creados">Creados por mí</option>
+                </select>
+            }
+            <label class="agenda-busqueda-texto"><span class="visually-hidden">Búsqueda</span><input class="form-control form-control-sm" maxlength="150" @bind="Texto" placeholder="Título, cliente o expediente" /></label>
+            <button type="submit" class="btn btn-sm btn-outline-primary">Buscar</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="Limpiar">Limpiar</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" aria-expanded="@FiltrosVisibles"
+                    @onclick="() => FiltrosVisibles = !FiltrosVisibles">Filtros avanzados</button>
+            <span class="agenda-zona">Hora argentina</span>
+        </div>
+        @if (FiltrosVisibles)
+        {
+            <div class="agenda-filtros-extra" aria-label="Filtros avanzados">
+                <label>Responsable<select class="form-select form-select-sm" @bind="Responsable"><option value="">Todos</option>
+                    @foreach (var x in Usuarios) { <option value="@x.Id">@x.Nombre</option> }
+                </select></label>
+                <label>Tipo<select class="form-select form-select-sm" @bind="Tipo"><option value="">Todos</option>
+                    @foreach (var x in Tipos) { <option value="@x.Id">@x.Nombre</option> }
+                </select></label>
+                <label>Estado<select class="form-select form-select-sm" @bind="Estado"><option value="">Todos</option>
+                    @foreach (var x in Enum.GetValues<EstadoAgenda>()) { <option value="@x">@x</option> }
+                </select></label>
+                <label>Desde<input type="date" class="form-control form-control-sm" @bind="DesdeFiltro" /></label>
+                <label>Hasta<input type="date" class="form-control form-control-sm" @bind="HastaFiltro" /></label>
+            </div>
+        }
+    </form>
+    @if (!PanelVisible) { <div class="agenda-indicadores-compactos">@IndicadoresUI</div> }
+    @if (Error is not null) { <p class="text-danger small" role="alert">@Error</p> }
+    @if (Cargando) { <p class="small" role="status">Cargando agenda…</p> }
+    <div class="agenda-distribucion @(!PanelVisible ? "agenda-distribucion-sola" : "")">
+        <div class="agenda-calendario" @ref="Raiz"></div>
+        <aside hidden="@(!PanelVisible)" aria-label="Compromisos y tareas">
+            @IndicadoresUI
+            <label class="agenda-lista-seccion">Compromisos y tareas
+                <select class="form-select form-select-sm" value="@Seccion"
+                        @onchange="SeleccionarSeccion">
+                    @foreach (var opcion in Secciones) { <option value="@opcion">@opcion</option> }
+                </select>
+            </label>
+            @if (Resumen.Length == 0 && !Cargando) { <p class="small text-muted mt-2">Sin resultados.</p> }
+            <ul class="list-unstyled mb-0">
+                @foreach (var evento in Resumen)
+                {
+                    <li @key="evento.Id">
+                        <button class="agenda-item @(Preferencias.Destacar && evento.ParaMi ? "agenda-rel-personal" : null)" title="@Detalle(evento)" @onclick="() => Abrir(evento.Id)">
+                            <strong class="agenda-item-titulo">@evento.Titulo</strong>
+                            <span>@evento.Cuando · <strong class="agenda-item-estado" style="@($"--color-evento:{evento.ColorEstado}")">
+                                <i class="agenda-color" aria-hidden="true"></i> @evento.EstadoVisible</strong></span>
+                            <span class="agenda-relacion">
+                                @if (evento.ParaMi)
+                                { <span class="agenda-meta-item"><strong><i class="bi bi-person-check-fill" aria-hidden="true"></i> Para mí</strong></span> }
+                                <span class="agenda-meta-item"><AgendaVisibilidad Evento="evento" /></span>
+                                @if (evento.CreadoPorMi)
+                                { <span class="agenda-meta-item">Creado por mí</span> }
+                                @if (evento.ReciboRecordatorio)
+                                { <span class="agenda-meta-item">Recibo recordatorio</span> }
+                                <span class="agenda-meta-item">@evento.TipoVisible</span>
+                            </span>
+                            @if (ParticipantesRapidos(evento) is { Length: > 0 } participantes) { <span>@participantes</span> }
+                            @if (Preferencias.Descripcion && DescripcionRapida(evento) is { } descripcion)
+                            { <span class="agenda-item-descripcion">@descripcion</span> }
+                            @if (evento.PersonaNombre is not null || evento.Expediente is not null)
+                            { <span>@evento.PersonaNombre @evento.Expediente</span> }
+                        </button>
+                    </li>
+                }
+            </ul>
+            @if (TotalResumen > Resumen.Length)
+            {
+                <div class="d-flex align-items-center gap-2 mt-2">
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@(Pagina == 1)" @onclick="() => Paginar(-1)">Anterior</button>
+                    <span class="small">@Pagina</span>
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@(Pagina * 20 >= TotalResumen)" @onclick="() => Paginar(1)">Siguiente</button>
+                </div>
+            }
+        </aside>
+    </div>
+</div>
+
+@code {
+    private RenderFragment IndicadoresUI => @<nav class="agenda-indicadores" aria-label="Indicadores de agenda">
+        @foreach (var etiqueta in Indicadores)
+        {
+            <button type="button" class="agenda-indicador" data-indicador="@etiqueta" aria-pressed="@(Seccion == etiqueta)"
+                    title="@Explicacion(etiqueta)" @onclick="() => CambiarSeccion(etiqueta)">
+                <strong>@(Totales.TryGetValue(etiqueta, out var total) ? total.ToString() : "—")</strong>
+                <span>@etiqueta</span>
+            </button>
+        }
+    </nav>;
+
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    [Parameter] public AgendaPreferencias? PreferenciasIniciales { get; set; }
+    private static readonly string[] Secciones = ["Hoy", "Próximos pendientes", "Vencimientos", "Vencidos", "Tareas pendientes", "Tareas vencidas", "Tareas sin fecha"];
+    private static readonly string[] Indicadores = ["Hoy", "Próximos pendientes", "Vencimientos", "Vencidos", "Tareas sin fecha"];
+    private Dictionary<string, int> Totales = [];
+    private DateTime UltimoConteo;
+    private (bool Mia, string AlcancePersonal, string? Texto, int? Responsable, int? Tipo, EstadoAgenda? Estado, DateOnly? Desde, DateOnly? Hasta, DateOnly Hoy)? FiltrosContados;
+    private AgendaPreferencias Preferencias = new();
+    private bool PuedeCrear, PanelVisible = true;
+    private bool FiltrosVisibles;
+    private static string Explicacion(string indicador) => indicador switch
+    {
+        "Hoy" => "Eventos con fecha que coinciden con el día de hoy en Argentina.",
+        "Próximos pendientes" => "Compromisos pendientes o reprogramados de los próximos 30 días, con los vencidos excluidos.",
+        "Vencimientos" => "Eventos con formato Vencimiento en los próximos 30 días, independientemente del tipo asignado.",
+        "Vencidos" => "Compromisos pendientes o reprogramados cuyo horario o día terminó.",
+        _ => "Tareas pendientes o reprogramadas que todavía no tienen fecha."
+    };
+    private static string Relacion(AgendaEvento evento) => string.Join(" · ", new[] {
+        evento.CreadoPorMi ? "Creado por mí" : null,
+        evento.ReciboRecordatorio ? "Recibo recordatorio" : null
+    }.OfType<string>());
+
+    private static string Detalle(AgendaEvento evento) => string.Join("\n", new[] {
+        evento.Titulo, $"{evento.Cuando} · {evento.TipoVisible} · {evento.EstadoVisible}",
+        evento.ParaMi ? "Para mí" : null, evento.VisibilidadTexto, Relacion(evento), evento.Participantes, evento.Expediente, evento.Observaciones
+    }.Where(x => !string.IsNullOrWhiteSpace(x)));
+    private static DateOnly Hoy => DateOnly.FromDateTime(HoraHelper.FromUtcToArUnspecified(DateTime.UtcNow));
+    private readonly CancellationTokenSource Vida = new();
+    private CancellationTokenSource? Consulta;
+    private ElementReference Raiz;
+    private IJSObjectReference? Modulo;
+    private DotNetObjectReference<AgendaPanel>? Interop;
+    private DateOnly Desde = Hoy.AddDays(-7), Hasta = Hoy.AddDays(42);
+    private DateOnly? DesdeFiltro, HastaFiltro;
+    private string AlcancePersonal = "todos";
+    private string Seccion = "Hoy";
+    private string? Texto, Error;
+    private int? Responsable, Tipo;
+    private EstadoAgenda? Estado;
+    private bool Mia = true, Cargando, Sucio;
+    private int Pagina = 1, TotalResumen;
+    private AgendaOpcion[] Usuarios = [], Tipos = [];
+    private AgendaEvento[] Resumen = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        Api.Cambios += Actualizar;
+        Workspace.Changed += Restaurar;
+        try
+        {
+            var usuarios = Api.OpcionesAsync("usuarios", ct: Vida.Token);
+            var tipos = Api.OpcionesAsync("tipos", ct: Vida.Token);
+            await Task.WhenAll(usuarios, tipos);
+            Usuarios = await usuarios;
+            Tipos = await tipos;
+        }
+        catch (HttpRequestException e) { Error = e.Message; }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            var usuario = (await Auth.GetAuthenticationStateAsync()).User;
+            try { Preferencias = PreferenciasIniciales ?? await Api.PreferenciasAsync(Vida.Token); }
+            catch (HttpRequestException) { }
+            Mia = Preferencias.Mia;
+            AlcancePersonal = Preferencias.Filtro;
+            PanelVisible = Preferencias.Panel;
+            PuedeCrear = usuario.HasClaim("Permiso", "Agenda.Crear");
+            Modulo = await JS.InvokeAsync<IJSObjectReference>("import", Vida.Token,
+                "./_content/Xurlex.HybridUI/agenda-v2/calendar.js");
+            Interop = DotNetObjectReference.Create(this);
+            await Modulo.InvokeVoidAsync("mount", Vida.Token, Raiz, Interop, Hoy.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), PuedeCrear, Preferencias);
+        }
+        catch (JSException) { Error = "No se pudo iniciar el calendario. La lista sigue disponible."; await Recargar(); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+    }
+
+    [JSInvokable] public Task CambiarRango(string inicio, string fin) => InvokeAsync(async () =>
+    {
+        if (DateOnly.TryParseExact(inicio, "yyyy-MM-dd", out var desde) &&
+            DateOnly.TryParseExact(fin, "yyyy-MM-dd", out var hasta))
+        {
+            Desde = desde;
+            Hasta = hasta;
+            await Cargar();
+        }
+    });
+
+    [JSInvokable] public Task AbrirEvento(int id) => InvokeAsync(() => Abrir(id));
+
+    [JSInvokable] public Task CrearEnFecha(string dia, string hora) => InvokeAsync(async () =>
+    {
+        var actor = (await Auth.GetAuthenticationStateAsync()).User;
+        if (!actor.HasClaim("Permiso", "Agenda.Crear") ||
+            !DateOnly.TryParseExact(dia, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var fecha))
+            return;
+        TimeOnly? horario = TimeOnly.TryParseExact(hora, "HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var valor)
+            ? valor : null;
+        Abrir(null, fecha, horario);
+    });
+
+    private void Abrir(int? id, DateOnly? fecha = null, TimeOnly? hora = null) =>
+        Gestiones.AgendaEvento(id, fecha: fecha, hora: hora);
+
+    private void Actualizar() => _ = InvokeAsync(() => { FiltrosContados = null; return Cargar(); });
+    private void Restaurar()
+    {
+        if (Sucio && Ventana?.Mode != WorkspaceMode.Minimized) _ = InvokeAsync(Cargar);
+    }
+
+    private Task Recargar() { Pagina = 1; return Cargar(); }
+    private Task CambiarAlcance(bool mia) { Mia = mia; return Recargar(); }
+    private Task SeleccionarSeccion(ChangeEventArgs e) => CambiarSeccion(e.Value?.ToString() ?? Seccion);
+    private Task CambiarSeccion(string seccion) { PanelVisible = true; Seccion = seccion; return Recargar(); }
+    private Task Paginar(int salto) { Pagina += salto; return Cargar(); }
+    private Task Limpiar()
+    {
+        Texto = null; Responsable = Tipo = null; Estado = null; DesdeFiltro = HastaFiltro = null;
+        return Recargar();
+    }
+
+    private async Task Cargar()
+    {
+        if (Vida.IsCancellationRequested) return;
+        if (Ventana?.Mode == WorkspaceMode.Minimized) { Sucio = true; return; }
+        Sucio = false;
+        Consulta?.Cancel();
+        using var consulta = CancellationTokenSource.CreateLinkedTokenSource(Vida.Token);
+        Consulta = consulta;
+        var ct = consulta.Token;
+        if (DesdeFiltro.HasValue != HastaFiltro.HasValue ||
+            (DesdeFiltro is { } df && HastaFiltro is { } hf && (hf < df || hf.DayNumber - df.DayNumber >= 370 || hf == DateOnly.MaxValue)))
+        {
+            Error = "Completá un rango de fechas válido de hasta 370 días.";
+            Consulta = null;
+            Cargando = false;
+            StateHasChanged();
+            return;
+        }
+
+        Cargando = true;
+        Error = null;
+        StateHasChanged();
+        try
+        {
+            var inicio = DesdeFiltro is { } f && f > Desde ? f : Desde;
+            var fin = HastaFiltro is { } h && h.AddDays(1) < Hasta ? h.AddDays(1) : Hasta;
+            var calendario = inicio < fin
+                ? Api.BuscarAsync(Mia, Texto, Responsable, Tipo, Estado, inicio, fin, ct: ct, alcancePersonal: AlcancePersonal)
+                : Task.FromResult(new AgendaPagina([], 0));
+            var lista = BuscarResumen(Seccion, Pagina, 20, ct);
+            var filtros = (Mia, AlcancePersonal, Texto, Responsable, Tipo, Estado, DesdeFiltro, HastaFiltro, Hoy);
+            var contar = FiltrosContados != filtros || DateTime.UtcNow - UltimoConteo >= TimeSpan.FromMinutes(1);
+            var conteos = contar ? Indicadores.Select(async etiqueta =>
+                (Etiqueta: etiqueta, Total: (await BuscarResumen(etiqueta, 1, 1, ct)).Total)).ToArray() : [];
+            await Task.WhenAll(Task.WhenAll(conteos), calendario, lista);
+            ct.ThrowIfCancellationRequested();
+            if (contar)
+            {
+                Totales = conteos.ToDictionary(t => t.Result.Etiqueta, t => t.Result.Total);
+                FiltrosContados = filtros;
+                UltimoConteo = DateTime.UtcNow;
+            }
+            Resumen = lista.Result.Items;
+            TotalResumen = lista.Result.Total;
+            if (Modulo is not null)
+            {
+                var eventos = calendario.Result.Items.Where(e => e.InicioUtc.HasValue).Select(e => new
+                {
+                    id = e.Id.ToString(), title = e.Titulo,
+                    start = e.DiaInicio?.ToString("yyyy-MM-dd") ?? e.HoraArgentina?.ToString("yyyy-MM-ddTHH:mm:ss"),
+                    end = e.DiaFinExclusivo?.ToString("yyyy-MM-dd") ?? (e.DiaInicio.HasValue ? null :
+                        e.FinUtc is { } f ? HoraHelper.FromUtcToArUnspecified(f).ToString("yyyy-MM-ddTHH:mm:ss") : null),
+                    allDay = e.DiaInicio.HasValue,
+                    colorEstado = e.ColorEstado,
+                    estado = e.EstadoVisible,
+                    tipo = e.TipoVisible,
+                    gestion = e.Expediente,
+                    descripcion = DescripcionRapida(e),
+                    participantes = ParticipantesRapidos(e),
+                    creadoPorMi = e.CreadoPorMi,
+                    reciboRecordatorio = e.ReciboRecordatorio,
+                    visibilidad = e.VisibilidadTexto,
+                    visibilidadGeneral = e.EsParaTodos,
+                    soloVisibleParaMi = e.SoloVisibleParaMi,
+                    paraMi = e.ParaMi,
+                    destacarPersonal = Preferencias.Destacar && e.ParaMi,
+                    detalle = Detalle(e)
+                }).ToArray();
+                await Modulo.InvokeVoidAsync("update", ct, Raiz, eventos);
+            }
+            if (calendario.Result.Total > calendario.Result.Items.Length)
+                Error = "El calendario muestra los primeros 250 eventos del rango. Acotá los filtros para ver los restantes.";
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception error) when (error is HttpRequestException or JSException or System.Text.Json.JsonException)
+        {
+            if (!ct.IsCancellationRequested) Error = error is HttpRequestException ? error.Message : "No se pudo mostrar la agenda.";
+        }
+        finally
+        {
+            if (ReferenceEquals(Consulta, consulta))
+            {
+                Consulta = null;
+                Cargando = false;
+                if (!Vida.IsCancellationRequested) StateHasChanged();
+            }
+        }
+    }
+
+    private Task<AgendaPagina> BuscarResumen(string seccion, int pagina, int tamano, CancellationToken ct)
+    {
+        (DateOnly? Desde, DateOnly? Hasta) rango = seccion switch
+        {
+            "Hoy" => (Hoy, Hoy.AddDays(1)),
+            "Próximos pendientes" or "Vencimientos" => (Hoy, Hoy.AddDays(30)),
+            _ => (null, null)
+        };
+        if (seccion == "Tareas sin fecha" && DesdeFiltro.HasValue)
+            return Task.FromResult(new AgendaPagina([], 0));
+        if (seccion != "Tareas sin fecha")
+        {
+            if (DesdeFiltro is { } d && (rango.Desde is null || d > rango.Desde)) rango.Desde = d;
+            if (HastaFiltro is { } a && (rango.Hasta is null || a.AddDays(1) < rango.Hasta)) rango.Hasta = a.AddDays(1);
+        }
+        if (rango.Desde >= rango.Hasta) return Task.FromResult(new AgendaPagina([], 0));
+
+        var pendientes = seccion is "Tareas pendientes" or "Tareas sin fecha" or "Próximos pendientes";
+        if (pendientes && Estado.HasValue && Estado is not (EstadoAgenda.Pendiente or EstadoAgenda.Reprogramado))
+            return Task.FromResult(new AgendaPagina([], 0));
+        var formato = seccion switch
+        {
+            "Vencimientos" => Formato.Vencimiento,
+            "Tareas pendientes" or "Tareas vencidas" or "Tareas sin fecha" => Formato.Tarea,
+            _ => (Formato?)null
+        };
+        bool? sinFecha = seccion == "Tareas pendientes" ? null : seccion == "Tareas sin fecha";
+        return Api.BuscarAsync(Mia, Texto, Responsable, Tipo, Estado,
+            rango.Desde, rango.Hasta, sinFecha, formato, seccion is "Vencidos" or "Tareas vencidas", pagina, tamano, ct, AlcancePersonal, pendientes, seccion == "Próximos pendientes");
+    }
+
+    private static string ParticipantesRapidos(AgendaEvento evento) => string.Join(" · ", new[]
+    {
+        !evento.ParaMi && !string.IsNullOrWhiteSpace(evento.ResponsableNombre) ? $"Responsable: {evento.ResponsableNombre}" : null,
+        !evento.CreadoPorMi && !string.IsNullOrWhiteSpace(evento.CreadorNombre) ? $"Creado por: {evento.CreadorNombre}" : null
+    }.OfType<string>());
+
+    private static string? DescripcionRapida(AgendaEvento evento)
+    {
+        if (string.IsNullOrWhiteSpace(evento.Observaciones)) return null;
+        var descripcion = NormalizarTexto(evento.Observaciones);
+        var titulo = NormalizarTexto(evento.Titulo);
+        if (string.Equals(descripcion.TrimEnd('.'), titulo.TrimEnd('.'), StringComparison.OrdinalIgnoreCase)) return null;
+        return descripcion.Length > 160 ? descripcion[..160] + "…" : descripcion;
+    }
+
+    private static string NormalizarTexto(string texto) =>
+        string.Join(" ", texto.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    public async ValueTask DisposeAsync()
+    {
+        Api.Cambios -= Actualizar;
+        Workspace.Changed -= Restaurar;
+        Vida.Cancel();
+        if (Modulo is not null)
+        {
+            try { await Modulo.InvokeVoidAsync("dispose", Raiz); await Modulo.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+            catch (ObjectDisposedException) { }
+        }
+        Interop?.Dispose();
+        Vida.Dispose();
+    }
+}

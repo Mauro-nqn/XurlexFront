@@ -1,0 +1,91 @@
+@namespace Xurlex.HybridUI.AjustesVariables
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<section class="d-flex flex-column h-100 gap-2 p-3">
+    <header class="d-flex align-items-center justify-content-between border-bottom pb-2">
+        <div><h2 class="h5 mb-0">Ajustes variables</h2><small>@Datos.Total registros</small></div>
+        <PermisoView Permiso="@AjustesApi.Administrar">
+            <PermisoView Permiso="@AjustesApi.Publicar">
+                <button class="btn btn-sm btn-primary" @onclick="() => Abrir(0)">Nueva variable</button>
+            </PermisoView>
+        </PermisoView>
+    </header>
+    <form class="d-flex flex-wrap gap-2 align-items-end" @onsubmit="BuscarAsync" @onsubmit:preventDefault>
+        <label>Buscar <input class="form-control form-control-sm" @bind="Texto" maxlength="100" /></label>
+        <label>Estado <select class="form-select form-select-sm" @bind="Activa">
+            <option value="">Todos</option><option value="true">Activas</option><option value="false">Inactivas</option>
+        </select></label>
+        <button class="btn btn-sm btn-outline-primary" disabled="@Ocupado">Buscar</button>
+    </form>
+    @if (Error is not null) { <p class="alert alert-warning mb-0" role="alert">@Error</p> }
+    <div class="flex-grow-1 overflow-auto" aria-busy="@Ocupado">
+        <table class="table table-sm align-middle">
+            <thead class="table-light"><tr><th scope="col">Clave</th><th scope="col">Nombre</th><th scope="col" class="text-end">Valor vigente</th><th scope="col">Vigente desde</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead>
+            <tbody>
+                @foreach (var v in Datos.Items)
+                {
+                    <tr @key="v.Id" @ondblclick="() => Abrir(v.Id)">
+                        <th scope="row">@v.Clave</th><td>@v.Nombre</td><td class="text-end">@AjustesApi.Valor(v.ValorActual)</td>
+                        <td>@AjustesApi.Fecha(v.Vigencia)</td><td>@(v.Activa ? "Activa" : "Inactiva")</td>
+                        <td class="text-nowrap">
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="() => Abrir(v.Id)">Ver</button>
+                            <PermisoView Permiso="@AjustesApi.Administrar">
+                                <button class="btn btn-sm btn-outline-primary" @onclick='() => Abrir(v.Id, "editar")'>Editar</button>
+                            </PermisoView>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" aria-label="Acciones adicionales" aria-expanded="@(Menu == v.Id)" @onclick="() => Menu = Menu == v.Id ? null : v.Id">···</button></td>
+                    </tr>
+                    <FilaAcciones Abierta="@(Menu == v.Id)" Columnas="6" Cerrar="() => Menu = null"><button class="btn btn-sm btn-link" @onclick='() => Abrir(v.Id, "historial")'>Historial</button>
+                                <PermisoView Permiso="@AjustesApi.Publicar">
+                                    @if (v.Activa)
+                                    { <button class="btn btn-sm btn-link" @onclick='() => Abrir(v.Id, "publicar")'>Publicar valor</button> }
+                                </PermisoView>
+                        </FilaAcciones>
+                }
+            </tbody>
+        </table>
+        @if (!Ocupado && Datos.Items.Length == 0 && Error is null) { <p>No hay variables para estos filtros.</p> }
+    </div>
+    <footer class="d-flex gap-2 align-items-center">
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Pagina == 1)" @onclick="() => CargarAsync(Pagina - 1)">Anterior</button>
+        <span>Página @Pagina</span>
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Datos.Total <= Pagina * 25)" @onclick="() => CargarAsync(Pagina + 1)">Siguiente</button>
+    </footer>
+</section>
+
+@code {
+    private int? Menu;
+    private readonly CancellationTokenSource Vida = new();
+    private PaginaVariables Datos = new([], 0);
+    private int Pagina = 1;
+    private bool Ocupado;
+    private bool? Activa, FiltroActiva;
+    private string Texto = "", FiltroTexto = "";
+    private string? Error;
+    protected override Task OnInitializedAsync() => CargarAsync(1);
+    private void Abrir(int id, string modo = "") => AjustesVariablesV2Route.AbrirFicha(Workspace, id, () => InvokeAsync(async () =>
+    {
+        await CargarAsync(Pagina);
+        StateHasChanged();
+    }), modo);
+    private Task BuscarAsync()
+    {
+        FiltroTexto = Texto.Trim();
+        FiltroActiva = Activa;
+        return CargarAsync(1);
+    }
+    private async Task CargarAsync(int pagina)
+    {
+        if (Vida.IsCancellationRequested || Ocupado) return;
+        Ocupado = true;
+        Error = null;
+        try { Datos = await new AjustesApi(Sender).ListarAsync(FiltroTexto, FiltroActiva, pagina, Vida.Token); Pagina = pagina; }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException) { Error = "No se pudo consultar el catálogo."; }
+        finally { Ocupado = false; }
+    }
+    public void Dispose() { Vida.Cancel(); }
+}

@@ -1,0 +1,12 @@
+@namespace IurixBlazor.Components.Ui
+<div class="empty" role="status">
+    <i class="bi bi-folder2-open" aria-hidden="true"></i>
+    <h2>@Title</h2><p>@Description</p>
+    @if (OnAction.HasDelegate) { <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="OnAction">@ActionLabel</button> }
+</div>
+@code {
+    [Parameter] public string Title { get; set; } = "No hay gestiones";
+    [Parameter] public string Description { get; set; } = "";
+    [Parameter] public string ActionLabel { get; set; } = "Limpiar filtros";
+    [Parameter] public EventCallback OnAction { get; set; }
+}

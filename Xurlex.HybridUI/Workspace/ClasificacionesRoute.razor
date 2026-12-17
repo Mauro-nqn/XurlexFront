@@ -1,0 +1,12 @@
+﻿@page "/parametros-v2/clasificaciones"
+@namespace Xurlex.HybridUI.Workspace
+@layout AdminLayout
+@attribute [Authorize(Policy = "ClasificacionPersonas.Ver")]
+@inject WorkspaceWindowService Workspace
+
+@code {
+    protected override void OnInitialized() => Abrir(Workspace);
+
+    public static void Abrir(WorkspaceWindowService workspace) =>
+        workspace.Open(new("clasificaciones-v2", null, "Clasificación de personas V2", typeof(ClasificacionesFicha), InitialWidth: 760));
+}

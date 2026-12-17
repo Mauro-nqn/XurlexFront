@@ -8,6 +8,8 @@ using System.Threading.Tasks;
 using IurixBlazor.Shared.Dtos;
 using IurixBlazor.Shared.Services;
 using IurixBlazor.Services;
+using System.Net.Http;
+using System.Net.Http.Json;
 
 
 
@@ -16,7 +18,14 @@ public partial class AdjuntosModalBase : ComponentBase
     [Inject] private IJSRuntime JS { get; set; } = default!;
     [Inject] private ArchivoMovimientoService ArchivoService { get; set; } = default!;
 
+    [Inject] private HttpClient Http { get; set; } = default!;
+
+    [Inject] private NavigationManager Nav { get; set; } = default!;
+
     [Parameter] public int MovimientoId { get; set; }
+
+    [Inject] private CollaboraService CollaboraService { get; set; } = default!;
+   
 
     // Permite múltiples instancias (IDs configurables)
     [Parameter] public string ModalId { get; set; } = "modalAdjuntos";
@@ -155,4 +164,121 @@ public partial class AdjuntosModalBase : ComponentBase
     protected static bool EsPdf(string? mime)
         => string.Equals(mime, MediaTypeNames.Application.Pdf, StringComparison.OrdinalIgnoreCase)
            || string.Equals(mime, "application/pdf", StringComparison.OrdinalIgnoreCase);
+
+
+    //protected async Task EditarConCollaboraAsync(ArchivoTemporalDto archivo)
+    //{
+    //    if (!archivo.Id.HasValue)
+    //        return;
+
+    //    try
+    //    {
+    //        var response = await Http.PostAsync(
+    //            $"api/collabora/importar-archivo-movimiento/{archivo.Id.Value}",
+    //            null);
+
+    //        if (!response.IsSuccessStatusCode)
+    //        {
+    //            var error = await response.Content.ReadAsStringAsync();
+
+    //            Console.WriteLine(
+    //                $"Error importando archivo a Collabora: {(int)response.StatusCode} - {error}");
+
+    //            return;
+    //        }
+
+    //        var resultado =
+    //            await response.Content.ReadFromJsonAsync<ImportarCollaboraResponse>();
+
+    //        if (resultado is null || resultado.Id <= 0)
+    //            return;
+
+    //        // Cerramos los modales antes de navegar
+    //        await JS.InvokeVoidAsync("bsModal.hide", $"#{VisorId}");
+    //        await JS.InvokeVoidAsync("bsModal.hide", $"#{ModalId}");
+
+    //        Nav.NavigateTo($"/collabora/editor/{resultado.Id}");
+    //    }
+    //    catch (Exception ex)
+    //    {
+    //        Console.WriteLine($"Error abriendo archivo en Collabora: {ex}");
+    //    }
+    //}
+
+
+    //protected async Task EditarConCollaboraAsync(ArchivoTemporalDto archivo)
+    //{
+    //    if (!archivo.Id.HasValue)
+    //    {
+    //        await JS.InvokeVoidAsync(
+    //            "alert",
+    //            "El archivo no tiene Id.");
+
+    //        return;
+    //    }
+
+    //    try
+    //    {
+    //        var resultado =
+    //            await CollaboraService.ImportarArchivoMovimientoAsync(
+    //                archivo.Id.Value);
+
+    //        if (resultado is null || resultado.Id <= 0)
+    //        {
+    //            await JS.InvokeVoidAsync(
+    //                "alert",
+    //                "No se pudo importar el archivo a Collabora.");
+
+    //            return;
+    //        }
+
+    //        await JS.InvokeVoidAsync(
+    //            "bsModal.hide",
+    //            $"#{VisorId}");
+
+    //        await JS.InvokeVoidAsync(
+    //            "bsModal.hide",
+    //            $"#{ModalId}");
+
+    //        Nav.NavigateTo(
+    //            $"/collabora/editor/{resultado.Id}");
+    //    }
+    //    catch (Exception ex)
+    //    {
+    //        await JS.InvokeVoidAsync(
+    //            "alert",
+    //            $"Error abriendo con Collabora:\n{ex.Message}");
+    //    }
+    //}
+
+
+    protected async Task EditarConCollaboraAsync(
+    ArchivoTemporalDto archivo)
+    {
+        if (!archivo.Id.HasValue)
+        {
+            await JS.InvokeVoidAsync(
+                "alert",
+                "El archivo no tiene Id.");
+
+            return;
+        }
+
+        var returnUrl =
+            "/" + Nav.ToBaseRelativePath(Nav.Uri);
+
+        await JS.InvokeVoidAsync(
+            "bsModal.hide",
+            $"#{ModalId}");
+
+        Nav.NavigateTo(
+            $"/collabora/archivo-movimiento/{archivo.Id.Value}" +
+            $"?returnUrl={Uri.EscapeDataString(returnUrl)}"
+        );
+    }
+
+    private sealed class ImportarCollaboraResponse
+    {
+        public int Id { get; set; }
+    }
 }

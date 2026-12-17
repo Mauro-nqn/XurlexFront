@@ -1,0 +1,12 @@
+@namespace Xurlex.HybridUI.Workspace
+
+<details class="d-inline-block" @onclick:stopPropagation @ondblclick:stopPropagation>
+    <summary class="btn btn-sm btn-outline-secondary" aria-label="Acciones" title="Acciones">···</summary>
+    <div class="d-flex flex-column align-items-stretch gap-1 pt-1">
+        @ChildContent
+    </div>
+</details>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

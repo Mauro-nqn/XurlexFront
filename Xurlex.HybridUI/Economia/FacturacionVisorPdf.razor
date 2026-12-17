@@ -1,0 +1,98 @@
+@namespace Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Workspace
+@inject IJSRuntime JS
+@inject IServiceProvider Servicios
+@implements IAsyncDisposable
+
+<section class="d-flex flex-column h-100 p-2 gap-2">
+    <div>
+        @if (Nativo is not null)
+        {
+            <button class="btn btn-sm btn-outline-primary" disabled="@Ocupado" @onclick="AbrirNativoAsync">Abrir en el lector de Windows</button>
+        }
+        <button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="DescargarAsync">Descargar PDF</button>
+    </div>
+    @if (Mensaje is not null) { <p role="status">@Mensaje</p> }
+    @if (Url is not null)
+    {
+        <iframe class="flex-grow-1 w-100 border" title="@Nombre" src="@Url"></iframe>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Nombre { get; set; } = "";
+    [Parameter, EditorRequired] public string Contenido { get; set; } = "";
+    private IDescargaFiscalNativa? Nativo => Servicios.GetService(typeof(IDescargaFiscalNativa)) as IDescargaFiscalNativa;
+    private IJSObjectReference? Modulo;
+    private string? Url, Mensaje;
+    private bool Ocupado;
+
+    public static void Abrir(WorkspaceWindowService workspace, string clave, string nombre, string contenido) =>
+        workspace.Open(new("visor-facturacion-pdf", clave, nombre, typeof(FacturacionVisorPdf),
+            new Dictionary<string, object> { [nameof(Nombre)] = nombre, [nameof(Contenido)] = contenido }, InitialWidth: 1000));
+
+    internal static string ErrorDocumento(Exception error) => error switch
+    {
+        HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden } => "Falta permiso para consultar este PDF.",
+        HttpRequestException { StatusCode: System.Net.HttpStatusCode.NotFound } => "El documento no está disponible para este origen.",
+        HttpRequestException { StatusCode: System.Net.HttpStatusCode.ServiceUnavailable } => "El generador de PDF no está disponible.",
+        InvalidOperationException => error.Message,
+        _ => "No se pudo abrir el PDF del comprobante."
+    };
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        if (Nativo is not null) { await AbrirNativoAsync(); StateHasChanged(); return; }
+        try
+        {
+            Modulo = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Xurlex.HybridUI/js/visorFacturaPdf.js");
+            await using var flujo = new MemoryStream(Convert.FromBase64String(Contenido));
+            using var referencia = new DotNetStreamReference(flujo);
+            Url = await Modulo.InvokeAsync<string>("crearPdf", referencia);
+        }
+        catch (Exception ex) when (ex is JSException or FormatException) { Mensaje = ErrorDocumento(ex); }
+        StateHasChanged();
+    }
+
+    private async Task AbrirNativoAsync()
+    {
+        if (Nativo is not { } nativo || Ocupado) return;
+        Ocupado = true;
+        try
+        {
+            await using var flujo = new MemoryStream(Convert.FromBase64String(Contenido));
+            Mensaje = await nativo.AbrirPdfAsync(Nombre, flujo, CancellationToken.None)
+                ? "PDF abierto en Windows." : "Windows no encontró un lector de PDF. Podés guardar el documento.";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or FormatException)
+        { Mensaje = "No se pudo abrir el PDF en Windows. Podés intentar guardarlo."; }
+        finally { Ocupado = false; }
+    }
+
+    private async Task DescargarAsync()
+    {
+        try
+        {
+            if (Nativo is { } nativo)
+            {
+                await using var flujo = new MemoryStream(Convert.FromBase64String(Contenido));
+                await nativo.GuardarAsync(Nombre, flujo, CancellationToken.None);
+            }
+            else if (Modulo is not null && Url is not null) await Modulo.InvokeVoidAsync("descargarPdf", Url, Nombre);
+        }
+        catch (Exception ex) when (ex is IOException or JSException or InvalidOperationException or UnauthorizedAccessException)
+        { Mensaje = "No se pudo guardar el PDF."; }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Modulo is null) return;
+        try
+        {
+            if (Url is not null) await Modulo.InvokeVoidAsync("liberarPdf", Url);
+            await Modulo.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+    }
+}

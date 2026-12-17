@@ -334,6 +334,7 @@
                                                 @onclick="() => VerificarCredAsync(c.Id)">
                                             <i class="bi bi-check2-circle me-1"></i>Probar
                                         </button>
+                                          <Xurlex.HybridUI.Components.DextraV2.DextraV2Action UserId="usuario.Id" CredentialId="c.Id" @key="c.Id" />
 
                                         <div class="d-flex gap-2">
                                             @if (!c.IsDefault)
@@ -385,6 +386,7 @@
                                                     @onclick="() => VerificarCredAsync(c.Id)">
                                                 Probar
                                             </button>
+                                              <Xurlex.HybridUI.Components.DextraV2.DextraV2Action UserId="usuario.Id" CredentialId="c.Id" @key="c.Id" />
                                             @if (!c.IsDefault)
                                             {
                                                 <button type="button" class="btn btn-sm btn-outline-secondary me-1"

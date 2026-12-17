@@ -1,0 +1,75 @@
+@namespace Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Workspace
+@using Xurlex.HybridUI.Presupuestos
+@using IurixBlazor.Services.Http
+@implements IDisposable
+@inject WorkspaceWindowService Workspace
+@inject IApiRequestSender Sender
+
+<section class="p-3 overflow-auto h-100">
+    <h2 class="h6">@Cliente · @(Homologacion ? "Homologación" : "Interno PV 0")</h2>
+    <fieldset class="d-flex gap-2 align-items-end" disabled="@Buscando">
+        <label>Fecha<input class="form-control" type="date" @bind="Fecha" /></label>
+        <label>Número<input class="form-control" type="number" min="1" @bind="Numero" /></label>
+        <label>Tipo<select class="form-select" @bind="Letra">
+            <option value="">Compatibles</option>
+            @foreach (var letra in new[] { "A", "B", "C" }) { <option value="@letra">Factura @letra</option> }
+        </select></label>
+        <button class="btn btn-primary" @onclick="() => Buscar(1)">Buscar</button>
+    </fieldset>
+    <p role="status">@Estado</p>
+    <table class="table table-sm"><thead><tr><th>Fecha</th><th>Tipo</th><th>Número</th><th>Total</th><th>Acciones</th></tr></thead>
+        <tbody>
+        @foreach (var fila in Datos.Items)
+        {
+            <tr><td>@fila.Fecha.ToString("dd/MM/yyyy")</td><td>@fila.Tipo</td><td>@($"{fila.Punto:D4}-{fila.Numero:D8}")</td>
+                <td>@PresupuestosV2Api.Importe(fila.Total)</td>
+                <td><button class="btn btn-sm btn-outline-primary" disabled="@Buscando" @onclick="() => Aceptar(fila, false)">Asociar</button>
+                    <button class="btn btn-sm btn-primary" disabled="@Buscando" @onclick="() => Aceptar(fila, true)">Recuperar conceptos</button></td></tr>
+        }
+        </tbody>
+    </table>
+    <button class="btn btn-sm btn-outline-secondary" disabled="@(Buscando || Pagina <= 1)" @onclick="() => Buscar(Pagina - 1)">Anterior</button>
+    Página @Pagina
+    <button class="btn btn-sm btn-outline-secondary" disabled="@(Buscando || !Datos.HayMas)" @onclick="() => Buscar(Pagina + 1)">Siguiente</button>
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceWindowState Ventana { get; set; } = default!;
+    [Parameter] public int EmisorId { get; set; }
+    [Parameter] public int PersonaId { get; set; }
+    [Parameter] public string Cliente { get; set; } = "";
+    [Parameter] public bool Homologacion { get; set; }
+    [Parameter] public Func<FacturaAsociada, bool, Task<bool>> Elegir { get; set; } = default!;
+    private readonly CancellationTokenSource Vida = new();
+    private PaginaAsociados Datos = new([], false);
+    private string Letra = "", Estado = "";
+    private DateOnly? Fecha;
+    private long? Numero;
+    private int Pagina = 1;
+    private bool Buscando;
+    protected override Task OnInitializedAsync() => Buscar(1);
+    private async Task Buscar(int pagina)
+    {
+        if (Buscando) return;
+        Buscando = true;
+        Estado = "Buscando…";
+        Datos = new([], false);
+        try
+        {
+            Datos = await new EconomiaApi(Sender).AsociadosAsync(EmisorId, PersonaId, Homologacion, pagina, Fecha, Numero, Letra, Vida.Token);
+            Pagina = pagina;
+            Estado = Datos.Items.Length == 0 ? "Sin facturas compatibles para este receptor." : "";
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { Estado = "No se pudieron recuperar los comprobantes."; }
+        finally { Buscando = false; }
+    }
+    private async Task Aceptar(FacturaAsociada fila, bool recuperar)
+    {
+        if (await Elegir(fila, recuperar)) Workspace.Remove(Ventana);
+        else Estado = "No se aplicaron cambios. Revisá la ventana de origen.";
+    }
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

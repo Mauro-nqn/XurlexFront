@@ -1,4 +1,4 @@
-﻿using IurixBlazor.Services.Auth;
+using IurixBlazor.Services.Auth;
 using IurixBlazor.Shared.Dtos;
 using IurixBlazor.Shared.Enums;
 using Microsoft.AspNetCore.Components;
@@ -14,6 +14,7 @@ public class AgendaCalendarBase : ComponentBase
     [Inject] protected IJSRuntime JS { get; set; } = default!;
 
     protected List<AgendaDto> Eventos = new();
+    protected string? AvisoAgenda { get; private set; }
 
 
 
@@ -46,7 +47,17 @@ public class AgendaCalendarBase : ComponentBase
         }
 
         Debug.WriteLine("[AgendaCalendar] Token listo; llamo a AgendaService.");
-        Eventos = await AgendaService.ObtenerTodasAsync();
+        try
+        {
+            Eventos = await AgendaService.ObtenerTodasAsync();
+        }
+        catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.Forbidden)
+        {
+            AvisoAgenda = "Tu usuario no tiene permiso para consultar la agenda.";
+            StateHasChanged();
+            return;
+        }
+
         _objRef = DotNetObjectReference.Create(this);
         await JS.InvokeVoidAsync("renderAgendaCalendar", Eventos, _objRef);
     }

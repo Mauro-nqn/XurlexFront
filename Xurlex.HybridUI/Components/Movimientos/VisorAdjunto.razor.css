@@ -1,0 +1,6 @@
+.document-viewer { display:grid; grid-template-rows:auto minmax(0,1fr); height:100%; }
+.viewer-tools { display:flex; gap:.35rem; flex-wrap:wrap; padding:.35rem .5rem; border-bottom:1px solid #d9e1ea; }
+.viewer-body { overflow:auto; text-align:center; background:#edf2f7; }
+iframe { height:100%; width:100%; display:block; border:0; }
+img { height:auto; }
+img.fit { width:100%; height:100%; object-fit:contain; }

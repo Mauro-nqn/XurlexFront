@@ -1,0 +1,33 @@
+.persona-editor {
+    color: #293e55;
+    height: 100%;
+}
+.persona-editor.native { height: 100dvh; }
+.persona-editor ::deep form { height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.editor-scroll { overflow: auto; padding: .75rem .9rem .6rem; min-height: 0; }
+.afip-action { white-space: normal; }
+.afip-status { color: #32604d; font-size: .74rem; }
+header { border-bottom: 1px solid #d9e1ea; padding-bottom: .5rem; }
+header span { color: #64758a; font-size: .72rem; }
+h2 { font-size: 1.18rem; font-weight: 650; margin: 0; }
+fieldset { border: 0; min-width: 0; margin: 0; padding: .5rem 0 .6rem; }
+fieldset + fieldset { border-top: 1px solid #e1e8ef; }
+legend { float: none; font-size: .8rem; font-weight: 650; margin: 0 0 .4rem; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr)); gap: .45rem .7rem; align-items: start; }
+label { display: block; font-size: .74rem; font-weight: 600; min-width: 0; }
+label ::deep .form-control, label ::deep .form-select { margin-top: .15rem; }
+.persona-editor ::deep .form-control:focus-visible, .persona-editor ::deep .form-select:focus-visible, button:focus-visible {
+    outline: 2px solid #0b5ed7;
+    outline-offset: 2px;
+}
+.validation-message, .persona-editor ::deep .validation-message { color: #a22535; font-size: .74rem; }
+.persona-editor ::deep .validation-summary ul { margin: .45rem 0; color: #a22535; font-size: .78rem; }
+.persona-editor ::deep .validation-summary:empty { display: none; }
+.editor-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    padding: .55rem .9rem;
+    background: #fff;
+    border-top: 1px solid #d9e1ea;
+}

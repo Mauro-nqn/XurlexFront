@@ -1,0 +1,40 @@
+@namespace Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Presupuestos
+
+<article class="p-3 overflow-auto h-100">
+    <header class="border rounded p-3 mb-3">
+        <h2 class="h5 mb-1">Vista previa · @Tipo</h2>
+        <p class="mb-1">Borrador sin validez fiscal · @Ambiente · PV @Punto.ToString("D4") · Número a asignar</p>
+        <p class="mb-0">@Emisor · @Fecha.ToString("dd/MM/yyyy") · @Venta</p>
+        @if (!string.IsNullOrEmpty(Origen)) { <p class="mb-0">Factura asociada @Origen</p> }
+        @if (!string.IsNullOrEmpty(Presupuesto)) { <p class="mb-0">@Presupuesto</p> }
+    </header>
+    <p><strong>Receptor</strong> @Receptor</p>
+    <table class="table table-sm">
+        <thead><tr><th>Descripción</th><th class="text-end">Cantidad</th><th class="text-end">Precio de carga</th><th class="text-end">Total</th></tr></thead>
+        <tbody>@foreach (var linea in Lineas)
+        {
+            <tr><td style="white-space:pre-line">@linea.Descripcion</td><td class="text-end">@linea.Cantidad.ToString("0.####", PresupuestosV2Api.Cultura)</td>
+                <td class="text-end">@PresupuestosV2Api.Importe(linea.Precio)</td><td class="text-end">@PresupuestosV2Api.Importe(linea.Total)</td></tr>
+        }</tbody>
+    </table>
+    <p class="text-end">Subtotal @PresupuestosV2Api.Importe(Neto) · IVA @PresupuestosV2Api.Importe(Iva) · <strong>Total @PresupuestosV2Api.Importe(Neto + Iva)</strong></p>
+    @if (!string.IsNullOrWhiteSpace(Observaciones)) { <p style="white-space:pre-line">@Observaciones</p> }
+</article>
+
+@code {
+    public sealed record Linea(string Descripcion, decimal Cantidad, decimal Precio, decimal Total);
+    [Parameter] public string? Presupuesto { get; set; }
+    [Parameter] public string? Origen { get; set; }
+    [Parameter] public string? Tipo { get; set; }
+    [Parameter] public string? Ambiente { get; set; }
+    [Parameter] public int Punto { get; set; }
+    [Parameter] public string? Emisor { get; set; }
+    [Parameter] public string? Receptor { get; set; }
+    [Parameter] public string? Venta { get; set; }
+    [Parameter] public DateOnly Fecha { get; set; }
+    [Parameter] public Linea[] Lineas { get; set; } = [];
+    [Parameter] public decimal Neto { get; set; }
+    [Parameter] public decimal Iva { get; set; }
+    [Parameter] public string? Observaciones { get; set; }
+}

@@ -1,0 +1,758 @@
+@namespace Xurlex.HybridUI.Agenda
+@using IurixBlazor.Shared.Enums
+@using IurixBlazor.Services
+@using Xurlex.HybridUI.Workspace
+@using Microsoft.AspNetCore.Components.Authorization
+@implements IDisposable
+@inject AgendaV2Client Api
+@inject GestionService GestionesApi
+@inject GestionesWorkspace Gestiones
+@inject WorkspaceWindowService Workspace
+@inject AuthenticationStateProvider Auth
+
+<form class="agenda-form" inert="@(Previsualizacion is not null)" @onsubmit="Guardar" @onsubmit:preventDefault>
+    <div class="agenda-form-scroll">
+        @if (Mensaje is not null) { <p role="status" class="small @(Error ? "text-danger" : "text-success")">@Mensaje</p> }
+        @if (!Listo && !Error) { <p class="small">Cargando evento…</p> }
+        @if (Listo)
+        {
+            <fieldset disabled="@(Ocupado || !PuedeGuardar)">
+                <legend>Datos del evento</legend>
+                <label class="agenda-titulo">Título<input class="form-control form-control-sm" maxlength="250" required @bind="Titulo" @bind:event="oninput" /></label>
+                <div class="agenda-campos">
+                    <label>Tipo<select class="form-select form-select-sm" @bind="Tipo"><option value="">Sin clasificar</option>
+                        @foreach (var x in Tipos) { <option value="@x.Id">@x.Nombre</option> }
+                    </select></label>
+                    <label>Formato<select class="form-select form-select-sm" @bind="FormatoActual" @bind:after="CambiarFormato">
+                        <option value="@Formato.Horario">Con horario</option><option value="@Formato.DiaCompleto">Todo el día</option>
+                        <option value="@Formato.Vencimiento">Vencimiento</option><option value="@Formato.Tarea">Tarea</option>
+                    </select></label>
+                    <label>Estado<select class="form-select form-select-sm" @bind="Estado">
+                        @foreach (var x in Enum.GetValues<EstadoAgenda>()) { <option value="@x">@x</option> }
+                    </select></label>
+                    <label>Fecha<input type="date" class="form-control form-control-sm" @bind="Fecha" required="@(FormatoActual != Formato.Tarea)" /></label>
+                    @if (FormatoActual == Formato.Horario)
+                    {
+                        <label>Hora de inicio<input type="time" class="form-control form-control-sm" @bind="Hora" required /></label>
+                        <label>Duración en minutos<input type="number" min="1" max="10080" class="form-control form-control-sm" @bind="Duracion" /></label>
+                        <label>Hora de finalización<input class="form-control form-control-sm" readonly value="@(FinHorario?.ToString("HH:mm") ?? "")" /></label>
+                        @if (FinHorario is { } fin && Fecha is { } inicio && DateOnly.FromDateTime(fin) != inicio)
+                        { <small class="align-self-end">Finaliza el @fin.ToString("dd/MM/yyyy")</small> }
+
+                    }
+                    @if (FormatoActual == Formato.DiaCompleto)
+                    { <label>Último día<input type="date" class="form-control form-control-sm" @bind="UltimoDia" /></label> }
+                    <label>Responsable<select class="form-select form-select-sm" @bind="Responsable" @bind:after="ElegirCuentaPredeterminada"><option value="">Sin asignar</option>
+                        @foreach (var x in Usuarios) { <option value="@x.Id">@x.Nombre</option> }
+                    </select></label>
+                </div>
+                <label class="agenda-titulo">Descripción<textarea class="form-control form-control-sm" maxlength="8000" rows="3" @bind="Descripcion"></textarea></label>
+            </fieldset>
+            @if (PuedeVerGestiones || PuedeVerPersonas)
+            {
+                <section class="agenda-vinculados" aria-label="Vínculos">
+                    <strong>Vínculos</strong>
+                    @if (PuedeVerGestiones)
+                    {
+                        <div><span class="agenda-vinculo-etiqueta">Gestión</span><span>@(GestionId.HasValue ? GestionVinculada : "Sin vincular")</span>
+                            <div class="agenda-vinculo-acciones">
+                                @if (PuedeGuardar)
+                                { <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick='() => ElegirVinculo("gestiones", "gestión")'>@(GestionId.HasValue ? "Cambiar" : "Vincular")</button> }
+                                @if (GestionId.HasValue)
+                                {
+                                    <button type="button" class="btn btn-sm btn-outline-primary" disabled="@Ocupado" @onclick="AbrirGestion">Abrir</button>
+                                    @if (PuedeGuardar)
+                                    { <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="QuitarGestion">Quitar</button> }
+                                }
+                            </div>
+                        </div>
+                        @if (GestionId.HasValue)
+                        {
+                            <div><span class="agenda-vinculo-etiqueta">Movimiento</span><span>@(MovimientoId.HasValue ? MovimientoVinculado : "Sin vincular")</span>
+                                <div class="agenda-vinculo-acciones">
+                                    @if (PuedeGuardar)
+                                    { <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick='() => ElegirVinculo("movimientos", "movimiento", GestionId)'>@(MovimientoId.HasValue ? "Cambiar" : "Vincular")</button> }
+                                    @if (MovimientoId.HasValue)
+                                    {
+                                        <button type="button" class="btn btn-sm btn-outline-primary" disabled="@Ocupado" @onclick="AbrirMovimiento">Abrir</button>
+                                        @if (PuedeGuardar)
+                                        { <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="QuitarMovimiento">Quitar</button> }
+                                    }
+                                </div>
+                            </div>
+                        }
+                    }
+                    @if (PuedeVerPersonas)
+                    {
+                        <div><span class="agenda-vinculo-etiqueta">Persona</span><span>@(PersonaId.HasValue ? PersonaVinculada : "Sin vincular")</span>
+                            <div class="agenda-vinculo-acciones">
+                                @if (PuedeGuardar)
+                                { <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick='() => ElegirVinculo("personas", "persona")'>@(PersonaId.HasValue ? "Cambiar" : "Vincular")</button> }
+                                @if (PersonaId.HasValue)
+                                {
+                                    <button type="button" class="btn btn-sm btn-outline-primary" disabled="@Ocupado" @onclick="AbrirPersona">Abrir</button>
+                                    @if (PuedeGuardar)
+                                    { <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="QuitarPersona">Quitar</button> }
+                                }
+                            </div>
+                        </div>
+                    }
+                </section>
+            }
+            <details class="agenda-adicional" open="@(!Publico)">
+                <summary>Visibilidad</summary>
+                <fieldset disabled="@(Ocupado || !PuedeGuardar)">
+                    <label class="d-block"><input type="radio" name="@GrupoVisibilidad" checked="@Publico" @onchange="() => Publico = true" /> Visible para todos los usuarios con permiso de Agenda</label>
+                    <label class="d-block"><input type="radio" name="@GrupoVisibilidad" checked="@(!Publico)" @onchange="() => Publico = false" /> Visibilidad restringida</label>
+                    @if (!Publico)
+                    {
+                        <strong class="d-block mt-2">Visible para</strong>
+                        <small>El creador, el responsable y los usuarios seleccionados pueden consultar el evento con Agenda.Ver.</small>
+                        <div class="agenda-privados">
+                            @foreach (var usuario in UsuariosVisibilidad)
+                            {
+                                <label><input type="checkbox" checked="@Visualizadores.Contains(usuario.Id)"
+                                    @onchange="e => CambiarVisibilidad(usuario.Id, e.Value is true)" /> @usuario.Nombre</label>
+                            }
+                        </div>
+                    }
+                </fieldset>
+            </details>
+            <details class="agenda-adicional" open="@(Recordatorios.Count > 0)">
+                <summary>Recordatorios</summary>
+                <small>Para eventos con fecha sin horario, la referencia es las 09:00 de Argentina.
+                    Elegí destinatarios internos con acceso al evento. El envío por correo requiere SMTP habilitado en el servidor.</small>
+                <fieldset disabled="@(Ocupado || !PuedeGuardar)">
+                    @if (Fecha is null) { <p>Asigná una fecha para agregar avisos relativos.</p> }
+                    @foreach (var regla in Recordatorios)
+                    {
+                        <div class="agenda-adicional" @key="regla">
+                            <div class="agenda-campos">
+                                <label>Anticipación<input type="number" min="0" max="525600" class="form-control form-control-sm" @bind="regla.Cantidad" /></label>
+                                <label>Unidad<select class="form-select form-select-sm" @bind="regla.Unidad">
+                                    <option value="1">Minutos</option><option value="60">Horas</option>
+                                    <option value="1440">Días</option><option value="10080">Semanas</option>
+                                </select></label>
+                            </div>
+                            <label><input type="checkbox" @bind="regla.Interno" /> Aviso en Xurlex</label>
+                            <label class="ms-2"><input type="checkbox" @bind="regla.Email" /> Correo electrónico</label>
+                            <strong class="d-block mt-2">Destinatarios</strong>
+                            <div class="agenda-privados">
+                                @foreach (var usuario in DestinatariosPermitidos.Where(u => Publico || u.Id == Responsable ||
+                                    u.Id == (Evento?.CreadorUsuarioId ?? (Id.HasValue ? null : ActorId)) || Visualizadores.Contains(u.Id) ||
+                                    regla.Usuarios.Contains(u.Id)))
+                                {
+                                    <label><input type="checkbox" checked="@regla.Usuarios.Contains(usuario.Id)"
+                                        @onchange="e => CambiarDestinatario(regla, usuario.Id, e.Value is true)" /> @usuario.Nombre</label>
+                                }
+                            </div>
+                            <button type="button" class="btn btn-sm btn-outline-secondary mt-2" @onclick="() => Recordatorios.Remove(regla)">Quitar recordatorio</button>
+                        </div>
+                    }
+                    <button type="button" class="btn btn-sm btn-outline-primary mt-2" disabled="@(Fecha is null || Recordatorios.Count >= 10)"
+                            @onclick="AgregarRecordatorio">Agregar recordatorio</button>
+                </fieldset>
+            </details>
+            @if (PuedeVerPersonas && PersonaId.HasValue)
+            {
+                <details class="agenda-adicional">
+                    <summary>Recordatorios por correo al cliente</summary>
+                    <fieldset disabled="@(Ocupado || !PuedeGuardar)">
+                        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="ConsultarCliente">Consultar destinatario</button>
+                        @if (Cliente is { } cliente)
+                        {
+                            <p>@cliente.Nombre · @(cliente.Email ?? "Sin correo válido")</p>
+                            <label><input type="checkbox" disabled="@(cliente.Email is null || Fecha is null)" @bind="AvisarCliente" /> Autorizar recordatorios a esta dirección</label>
+                        }
+                        @if (AvisarCliente)
+                        {
+                            <small class="d-block">El correo incluye la fecha y el mensaje que escribas aquí. Revisá que sea apto para el cliente.</small>
+                            <label class="d-block">Mensaje visible para el cliente
+                                <textarea class="form-control" maxlength="500" @bind="TextoCliente"></textarea>
+                            </label>
+                            <label class="d-block">Anticipaciones en minutos, separadas por comas
+                                <input class="form-control" @bind="AnticipacionesCliente" />
+                            </label>
+                        }
+                    </fieldset>
+                </details>
+            }
+            @if (Id.HasValue && PuedeEditar)
+            {
+                <details class="agenda-adicional">
+                    <summary>Comunicar reprogramación o cancelación</summary>
+                    <p class="small">Guardá primero el cambio. Elegí entre los destinatarios que ya recibieron un correo.</p>
+                    <button type="button" class="btn btn-sm btn-outline-primary" disabled="@Ocupado" @onclick="CargarComunicaciones">Consultar destinatarios y entregas</button>
+                    @if (Comunicaciones is { } opciones)
+                    {
+                        @if (opciones.Entregas is { Length: > 0 } entregas)
+                        {
+                            <ul class="small mt-2">
+                                @foreach (var entrega in entregas)
+                                {
+                                    <li>@entrega.Destinatario · @entrega.Clase · @entrega.Estado · @FechaVisible(entrega.EnviadoUtc ?? entrega.ProximoUtc, false)</li>
+                                }
+                            </ul>
+                        }
+                        @if (opciones.Cancelado) { <p>Cancelación del compromiso.</p> }
+                        else { <p>Nueva fecha: @FechaVisible(opciones.Actuales, opciones.DiaActual)</p> }
+                        @if (opciones.Verificados is { Length: > 0 } verificados)
+                        {
+                            <p>Envíos verificables: @string.Join(", ", verificados.Select(d => d.Nombre + " · " + d.Email))</p>
+                        }
+                        else { <p>Sin destinatarios con un envío anterior verificable.</p> }
+                        @if (opciones.Destinatarios.Length == 0 && opciones.Verificados is { Length: > 0 })
+                        { <p>No hay un cambio de programación pendiente de comunicar.</p> }
+                        @foreach (var destino in opciones.Destinatarios)
+                        {
+                            <label class="d-block"><input type="checkbox" checked="@SeleccionComunicaciones.Contains(destino.Id)"
+                                @onchange="e => CambiarDestino(destino.Id, e.Value is true)" />
+                                @destino.Nombre · @destino.Email · Fecha anterior: @FechaVisible(destino.FechaAnterior, destino.DiaAnterior)
+                            </label>
+                        }
+                        <label class="d-block">Mensaje que recibirán los seleccionados
+                            <textarea class="form-control" maxlength="500" @bind="TextoComunicacion" @bind:event="oninput"></textarea>
+                        </label>
+                        <button type="button" class="btn btn-sm btn-primary mt-2" disabled="@(Ocupado || SeleccionComunicaciones.Count == 0)"
+                                @onclick="ConfirmarComunicacion">Confirmar comunicación</button>
+                    }
+                </details>
+            }
+            @if (PuedeEditar || Evento?.GoogleRegistrado == true)
+            {
+                <details class="agenda-adicional" open="@Google">
+                    <summary>Google Calendar</summary>
+                    <fieldset disabled="@(Ocupado || !PuedeGuardar || !PuedeEditar)">
+                        <label class="d-block"><input type="checkbox" @bind="Google" @bind:after="ActivarGoogle"
+                            disabled="@(Fecha is null && !Google)" /> Sincronizar con Google Calendar</label>
+                        <small class="d-block">Al sincronizar se envían el título, el tipo y la descripción al calendario seleccionado.</small>
+                        @if (Google)
+                        {
+                            <label class="agenda-titulo mt-2">Cuenta de destino
+                                <select class="form-select form-select-sm" @bind="CuentaGoogle" @bind:after="SeleccionarCuenta">
+                                    <option value="">Seleccionar usuario</option>
+                                    @if (CuentaGoogle is { } cuenta && !CuentasGoogle.Any(x => x.Id == cuenta))
+                                    { <option value="@cuenta">Cuenta de destino actual (#@cuenta)</option> }
+                                    @foreach (var item in CuentasGoogle)
+                                    { <option value="@item.Id" disabled="@(!item.Vinculada)">@item.Nombre · @(item.Vinculada ? item.Email ?? "Vinculada" : "Sin vincular")</option> }
+                                </select>
+                            </label>
+                            @if (ErrorCuentas) { <small class="text-danger">No se pudieron consultar las cuentas de Google.</small> }
+                            else if (CuentaSeleccionada is { } seleccion)
+                            { <small>@(seleccion.Vinculada ? $"Vinculada · {seleccion.Email ?? "correo no disponible"}" : "Sin vincular")</small> }
+                        }
+                        @if (Evento?.GoogleRegistrado == true)
+                        { <small class="d-block">@(Evento.GoogleLastSyncUtc.HasValue && CuentaGoogle == Evento.GoogleUsuarioId && Google ? "Evento sincronizado" : "Actualización pendiente")</small> }
+                    </fieldset>
+                </details>
+            }
+        }
+    </div>
+    <footer class="agenda-acciones">
+        @if (Listo && Id.HasValue && PuedeEliminar)
+        { <button type="button" class="btn btn-sm btn-outline-danger" disabled="@Ocupado" @onclick="Eliminar">Eliminar</button> }
+        <div class="agenda-acciones-principales">
+            @if (Listo && PuedeGuardar && Id.HasValue && FormatoActual == Formato.Tarea && Estado != EstadoAgenda.Realizado)
+            { <button type="button" class="btn btn-sm btn-outline-success" disabled="@Ocupado" @onclick="Completar">Completar tarea</button> }
+            <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="Cancelar">@(PuedeGuardar ? "Cancelar" : "Cerrar")</button>
+            @if (Listo && PuedeGuardar)
+            { <button type="submit" class="btn btn-sm btn-primary" disabled="@Ocupado">Guardar</button> }
+        </div>
+    </footer>
+</form>
+
+@if (Previsualizacion is { } cambio)
+{
+    <div class="agenda-confirmacion-fondo">
+        <section class="agenda-confirmacion" role="dialog" aria-modal="true" aria-label="Confirmar cambio de agenda">
+            <h2 class="h6">@(cambio.Cancelado ? "Cancelar evento" : "Reprogramar evento")</h2>
+            <p>Antes: @(cambio.Actual is { } actual ? FechaVisible(actual, cambio.AnteriorDia) : "Sin fecha")</p>
+            @if (!cambio.Cancelado && cambio.Nueva is { } nueva) { <p>Después: @FechaVisible(nueva, cambio.NuevaDia)</p> }
+            @foreach (var grupo in cambio.Destinatarios.GroupBy(x => x.Cliente).OrderBy(x => x.Key))
+            {
+                <strong>@(grupo.Key ? "Clientes" : "Usuarios internos")</strong>
+                @foreach (var destino in grupo)
+                {
+                    <label class="d-block"><input type="checkbox" checked="@SeleccionComunicaciones.Contains(destino.Id)"
+                        @onchange="e => CambiarDestino(destino.Id, e.Value is true)" />
+                        @destino.Nombre · @destino.Email · Última fecha comunicable: @FechaVisible(destino.FechaAnterior, destino.DiaAnterior)
+                    </label>
+                    @if (SeleccionComunicaciones.Contains(destino.Id))
+                    {
+                        <div class="border rounded px-2 py-1 mb-2 small">
+                            <strong>@(cambio.Cancelado ? "Cancelación de compromiso" : "Reprogramación de compromiso")</strong>
+                            <div>Hola @destino.Nombre,</div>
+                            <div>Fecha anterior (Argentina): @FechaVisible(destino.FechaAnterior, destino.DiaAnterior)</div>
+                            @if (!cambio.Cancelado && cambio.Nueva is { } fechaNueva)
+                            { <div>Nueva fecha (Argentina): @FechaVisible(fechaNueva, cambio.NuevaDia)</div> }
+                            @if (!string.IsNullOrWhiteSpace(TextoComunicacion)) { <div>Mensaje: @TextoComunicacion</div> }
+                            <small class="text-muted">Firma institucional del estudio</small>
+                        </div>
+                    }
+                }
+            }
+            <label class="d-block my-2">Mensaje visible para todos los destinatarios seleccionados
+                <textarea class="form-control" maxlength="500" @bind="TextoComunicacion" @bind:event="oninput"></textarea>
+            </label>
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-outline-secondary" disabled="@Ocupado" @onclick="() => Previsualizacion = null">Volver</button>
+                <button type="button" class="btn btn-outline-primary" disabled="@Ocupado" @onclick="() => ResolverCambio(false)">Guardar sin comunicar</button>
+                <button type="button" class="btn btn-primary" disabled="@(Ocupado || SeleccionComunicaciones.Count == 0)" @onclick="() => ResolverCambio(true)">Guardar y comunicar</button>
+            </div>
+        </section>
+    </div>
+}
+
+@code {
+    [Parameter] public DateOnly? FechaInicial { get; set; }
+    [Parameter] public TimeOnly? HoraInicial { get; set; }
+    [Parameter] public string? TituloInicial { get; set; }
+    [Parameter] public int? Id { get; set; }
+    [Parameter] public int? PersonaInicial { get; set; }
+    [Parameter] public int? GestionInicial { get; set; }
+    [Parameter] public int? MovimientoInicial { get; set; }
+    [Parameter] public WorkspaceWindowState? Origen { get; set; }
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+
+    private readonly CancellationTokenSource Vida = new();
+    private AgendaEvento? Evento;
+    private AgendaOpcion[] Tipos = [], Usuarios = [], UsuariosRecordatorios = [];
+    private sealed class RecordatorioEdicion
+    {
+        public int Cantidad { get; set; } = 30;
+        public int Unidad { get; set; } = 1;
+        public bool Interno { get; set; } = true;
+        public bool Email { get; set; }
+        public HashSet<int> Usuarios { get; } = [];
+    }
+
+    private int AnticipacionSugerida = 30;
+    private readonly List<RecordatorioEdicion> Recordatorios = [];
+    private void AgregarRecordatorio()
+    {
+        var aviso = new RecordatorioEdicion { Cantidad = AnticipacionSugerida };
+        if (Responsable is { } id) aviso.Usuarios.Add(id);
+        Recordatorios.Add(aviso);
+    }
+    private static void CambiarDestinatario(RecordatorioEdicion regla, int usuario, bool valor)
+    {
+        if (valor) regla.Usuarios.Add(usuario);
+        else regla.Usuarios.Remove(usuario);
+    }
+
+    private readonly HashSet<int> Visualizadores = [];
+    private IEnumerable<AgendaOpcion> DestinatariosPermitidos => UsuariosRecordatorios.Concat(Recordatorios
+        .SelectMany(r => r.Usuarios).Distinct().Where(id => UsuariosRecordatorios.All(u => u.Id != id))
+        .Select(id => new AgendaOpcion(id, $"Usuario #{id} (revisar acceso)")));
+    private string Titulo = "";
+    private string? Descripcion, Mensaje;
+    private Formato FormatoActual = Formato.Horario;
+    private EstadoAgenda Estado = EstadoAgenda.Pendiente;
+    private DateOnly? Fecha = DateOnly.FromDateTime(HoraHelper.FromUtcToArUnspecified(DateTime.UtcNow)), UltimoDia;
+    private TimeOnly Hora = new(9, 0);
+    private int Duracion = 60, ActorId;
+    private int? Tipo, Responsable, GestionId, MovimientoId, PersonaId;
+    private bool Publico = true, Google, Ocupado, Listo, Error;
+    private bool PuedeEditar, PuedeCrear, PuedeEliminar, PuedeVerGestiones, PuedeVerPersonas;
+    private bool PuedeGuardar => Id.HasValue ? PuedeEditar : PuedeCrear;
+    private AgendaEdicion? Original;
+    private bool GoogleOriginal, CuentaElegida, ErrorCuentas;
+    private int? CuentaGoogle, CuentaOriginal;
+    private AgendaCuentaGoogle[] CuentasGoogle = [];
+    private AgendaCuentaGoogle? CuentaSeleccionada => CuentasGoogle.FirstOrDefault(c => c.Id == CuentaGoogle);
+    private readonly string GrupoVisibilidad = $"agenda-visibilidad-{Guid.NewGuid():N}";
+    private readonly List<WorkspaceWindowState> Selectores = [];
+    private IEnumerable<AgendaOpcion> UsuariosVisibilidad => Usuarios.Concat(Visualizadores
+        .Where(id => Usuarios.All(u => u.Id != id)).Select(id => new AgendaOpcion(id, $"Usuario #{id}")));
+    private string? NombreGestion, NombreMovimiento, NombrePersona;
+    private string GestionVinculada => NombreGestion ?? (Evento?.GestionId == GestionId ? Evento?.Expediente : null)
+        ?? $"Gestión #{GestionId}";
+    private string MovimientoVinculado => NombreMovimiento ?? $"Movimiento #{MovimientoId}";
+
+    private string PersonaVinculada => NombrePersona ?? (Evento?.PersonaId == PersonaId ? Evento?.PersonaNombre : null)
+        ?? $"Persona #{PersonaId}";
+    private DateTime? FinHorario => Fecha is { Year: >= 1900 and <= 9998 } fecha && Duracion is >= 1 and <= 10080
+        ? fecha.ToDateTime(Hora).AddMinutes(Duracion) : null;
+    private AgendaPersonaCorreo? Cliente;
+    private bool AvisarCliente;
+    private string TextoCliente = "", AnticipacionesCliente = "30", TextoComunicacion = "";
+    private AgendaComunicacionOpciones? Comunicaciones;
+    private readonly HashSet<string> SeleccionComunicaciones = [];
+    private static string FechaVisible(DateTimeOffset fecha, bool dia) =>
+        HoraHelper.FromUtcToArUnspecified(fecha).ToString(dia ? "dd/MM/yyyy" : "dd/MM/yyyy HH:mm");
+    private void CambiarDestino(string id, bool marcado)
+    { if (marcado) SeleccionComunicaciones.Add(id); else SeleccionComunicaciones.Remove(id); }
+
+    private Task ConsultarCliente() => Ejecutar(async () =>
+    {
+        if (PersonaId is not { } persona) return;
+        var actual = await Api.CorreoPersonaAsync(persona, Vida.Token);
+        if (!string.Equals(actual.Email, Cliente?.Email, StringComparison.OrdinalIgnoreCase)) AvisarCliente = false;
+        Cliente = actual;
+    });
+
+    private Task CargarComunicaciones() => Ejecutar(async () =>
+    {
+        SeleccionComunicaciones.Clear();
+        if (Id is { } id) Comunicaciones = await Api.ComunicacionesAsync(id, Vida.Token);
+    });
+
+    private Task ConfirmarComunicacion() => Ejecutar(async () =>
+    {
+        if (Id is not { } id || Comunicaciones is not { } opciones || SeleccionComunicaciones.Count == 0) return;
+        if (!await Workspace.ConfirmAsync("Confirmar correo", $"Se programará el envío a {SeleccionComunicaciones.Count} destinatarios seleccionados.", "Confirmar", origin: Ventana, destructive: false)) return;
+        await Api.ComunicarAsync(id, SeleccionComunicaciones.ToArray(), TextoComunicacion, opciones, Vida.Token);
+        SeleccionComunicaciones.Clear();
+        Comunicaciones = await Api.ComunicacionesAsync(id, Vida.Token);
+        Workspace.Informar("Comunicación encolada.", Ventana);
+    });
+
+    [CascadingParameter] private Task<AuthenticationState>? Autorizacion { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var actor = (await (Autorizacion ?? Auth.GetAuthenticationStateAsync())).User;
+        PuedeEditar = actor.HasClaim("Permiso", "Agenda.Editar");
+        PuedeCrear = actor.HasClaim("Permiso", "Agenda.Crear");
+        PuedeEliminar = actor.HasClaim("Permiso", "Agenda.Eliminar");
+        PuedeVerGestiones = actor.HasClaim("Permiso", "Gestiones.Ver");
+        PuedeVerPersonas = actor.HasClaim("Permiso", "Personas.Ver");
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var usuario = (await Auth.GetAuthenticationStateAsync()).User;
+            int.TryParse(usuario.FindFirst("UsuarioId")?.Value ??
+                usuario.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out ActorId);
+            Usuarios = await Api.OpcionesAsync("usuarios", ct: Vida.Token);
+            Tipos = await Api.OpcionesAsync("tipos", ct: Vida.Token);
+            try { AnticipacionSugerida = (await Api.PreferenciasAsync(Vida.Token)).Anticipacion; }
+            catch (HttpRequestException) { }
+            var destinatarios = await Api.BuscarOpcionesAsync("destinatarios", "", null, 1, 100, Vida.Token);
+            UsuariosRecordatorios = destinatarios.Items;
+            for (int pagina = 2; (pagina - 1) * 100 < destinatarios.Total; pagina++)
+            {
+                var resultados = await Api.BuscarOpcionesAsync("destinatarios", "", null, pagina, 100, Vida.Token);
+                UsuariosRecordatorios = [.. UsuariosRecordatorios, .. resultados.Items];
+            }
+            if (Id is { } id) Cargar(await Api.ObtenerAsync(id, Vida.Token));
+            else
+            {
+                Titulo = TituloInicial ?? "";
+                PersonaId = PersonaInicial;
+                GestionId = GestionInicial;
+                MovimientoId = MovimientoInicial;
+                Fecha = FechaInicial ?? Fecha;
+                Hora = HoraInicial ?? Hora;
+            }
+            Original = Edicion();
+            GoogleOriginal = Google;
+            CuentaOriginal = CuentaGoogle;
+            Listo = true;
+            if (Ventana is not null)
+            {
+                Ventana.CloseGuard.Busy = () => Ocupado;
+                Ventana.CloseGuard.HasChanges = () => PuedeGuardar &&
+                    (Google != GoogleOriginal || CuentaGoogle != CuentaOriginal || Huella(Edicion()) != Huella(Original));
+            }
+            if (PuedeVerPersonas && PersonaId is { } persona && Evento?.PersonaNombre is null)
+                NombrePersona = (await Api.OpcionesAsync("personas", id: persona, ct: Vida.Token)).FirstOrDefault()?.Nombre;
+            if (Google && PuedeEditar) await ActivarGoogle();
+            if (PuedeVerGestiones && GestionId is { } gestion)
+            {
+                if (Evento?.Expediente is null) await LeerVinculo("gestiones", gestion, gestion);
+                if (MovimientoId is { } movimiento) await LeerVinculo("movimientos", gestion, movimiento);
+            }
+        }
+        catch (HttpRequestException e) { Fallo(e.Message); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+    }
+
+    private static string Huella(AgendaEdicion? datos) => System.Text.Json.JsonSerializer.Serialize(datos);
+
+    private void Cargar(AgendaEvento evento)
+    {
+        Evento = evento;
+        AvisarCliente = evento.CorreoCliente?.Habilitado == true;
+        Cliente = evento.CorreoCliente is { } reglaCliente ? new(evento.PersonaNombre ?? "Persona vinculada", reglaCliente.Email) : null;
+        TextoCliente = evento.CorreoCliente?.Contenido ?? "";
+        AnticipacionesCliente = evento.CorreoCliente is { } anticipacion ? string.Join(", ", anticipacion.Minutos) : "30";
+        Recordatorios.Clear();
+        foreach (var regla in evento.Recordatorios ?? [])
+        {
+            var unidad = new[] { 10080, 1440, 60, 1 }.First(u => regla.Minutos == 0 ? u == 1 : regla.Minutos % u == 0);
+            var item = new RecordatorioEdicion { Cantidad = regla.Minutos / unidad, Unidad = unidad, Interno = regla.Interno, Email = regla.Email };
+            item.Usuarios.UnionWith(regla.Usuarios);
+            Recordatorios.Add(item);
+        }
+        Titulo = evento.Titulo; FormatoActual = evento.Formato; Estado = evento.Estado;
+        Descripcion = evento.Observaciones; Tipo = evento.TipoAgendamientoId; Responsable = evento.ResponsableId;
+        GestionId = evento.GestionId; MovimientoId = evento.MovimientoId; PersonaId = evento.PersonaId;
+        Publico = evento.EsParaTodos; Visualizadores.Clear(); Visualizadores.UnionWith(evento.Visualizadores);
+        Fecha = evento.DiaInicio ?? (evento.HoraArgentina is { } fecha ? DateOnly.FromDateTime(fecha) : null);
+        UltimoDia = evento.DiaFinExclusivo?.AddDays(-1);
+        if (evento.HoraArgentina is { } inicio) Hora = TimeOnly.FromDateTime(inicio);
+        if (evento.FinUtc is { } fin && evento.InicioUtc is { } inicioUtc && fin > inicioUtc)
+            Duracion = Math.Clamp((int)(fin - inicioUtc).TotalMinutes, 1, 10080);
+        Google = evento.GoogleRegistrado;
+        CuentaElegida = Google;
+        CuentaGoogle = evento.GoogleUsuarioId;
+    }
+
+    private AgendaEdicion Edicion()
+    {
+        var local = Fecha?.ToDateTime(Hora);
+        DateTimeOffset? inicio = FormatoActual == Formato.Horario && local is { } fecha ? AgendaV2Client.EnUtc(fecha) : null;
+        return new(Titulo.Trim(), FormatoActual, Estado, Descripcion, Tipo, GestionId, MovimientoId, PersonaId,
+            Responsable, Publico, Visualizadores.Order().ToArray(), inicio,
+            inicio?.AddMinutes(Duracion), FormatoActual == Formato.Horario ? null : Fecha,
+            FormatoActual == Formato.DiaCompleto && UltimoDia is { } dia && dia < DateOnly.MaxValue ? dia.AddDays(1) : null,
+            Recordatorios.Select(r => new AgendaRegla((int)Math.Clamp((long)r.Cantidad * r.Unidad, -1, 525601),
+                r.Interno, r.Email, r.Usuarios.Order().ToArray())).ToArray(),
+            PuedeVerPersonas ? new AgendaCorreoCliente(AvisarCliente, TextoCliente,
+                AvisarCliente ? AnticipacionesCliente.Split(',').Select(x => int.TryParse(x.Trim(), out var min) ? min : -1).ToArray() : [],
+                PersonaId, Cliente?.Email) : null);
+    }
+
+    private void CambiarFormato() { if (FormatoActual != Formato.DiaCompleto) UltimoDia = null; }
+    private void ElegirVinculo(string clase, string etiqueta, int? contexto = null)
+    {
+        var parametros = new Dictionary<string, object>
+        {
+            [nameof(AgendaSelector.Clase)] = clase,
+            [nameof(AgendaSelector.AlSeleccionar)] = EventCallback.Factory.Create<AgendaOpcion>(this, item =>
+            {
+                if (Ocupado || !PuedeGuardar || Vida.IsCancellationRequested) return;
+                switch (clase)
+                {
+                    case "gestiones":
+                        if (GestionId != item.Id) QuitarMovimiento();
+                        GestionId = item.Id;
+                        NombreGestion = item.Nombre;
+                        break;
+                    case "movimientos" when GestionId == contexto:
+                        MovimientoId = item.Id;
+                        NombreMovimiento = item.Nombre;
+                        break;
+                    case "personas":
+                        if (PersonaId != item.Id) { Cliente = null; AvisarCliente = false; TextoCliente = ""; }
+                        PersonaId = item.Id;
+                        NombrePersona = item.Nombre;
+                        break;
+                }
+            })
+        };
+        if (contexto.HasValue) parametros[nameof(AgendaSelector.Contexto)] = contexto.Value;
+        Selectores.RemoveAll(w => !Workspace.Windows.Contains(w));
+        var selector = Workspace.Open(new("agenda-vinculo", null, $"Seleccionar {etiqueta}", typeof(AgendaSelector),
+            parametros, AllowMultiple: true, InitialWidth: 540));
+        Selectores.Add(selector);
+    }
+
+    private void QuitarGestion() { GestionId = null; NombreGestion = null; QuitarMovimiento(); }
+    private void QuitarMovimiento() { MovimientoId = null; NombreMovimiento = null; }
+    private void QuitarPersona() { PersonaId = null; NombrePersona = null; Cliente = null; AvisarCliente = false; TextoCliente = ""; }
+
+    private async Task ActivarGoogle()
+    {
+        if (!Google) return;
+        try
+        {
+            CuentasGoogle = await Api.CuentasGoogleAsync(Vida.Token);
+            ErrorCuentas = false;
+            ElegirCuentaPredeterminada();
+        }
+        catch (HttpRequestException) { ErrorCuentas = true; }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+    }
+
+    private void SeleccionarCuenta() => CuentaElegida = CuentaGoogle.HasValue;
+
+    private void ElegirCuentaPredeterminada()
+    {
+        if (!Google || CuentaElegida) return;
+        CuentaGoogle = CuentasGoogle.FirstOrDefault(x => x.Vinculada && x.Id == Responsable)?.Id ??
+            CuentasGoogle.FirstOrDefault(x => x.Vinculada && x.Id == ActorId)?.Id;
+    }
+
+    private async Task LeerVinculo(string clase, int gestion, int id)
+    {
+        try
+        {
+            var esMovimiento = clase == "movimientos";
+            var opciones = await Api.OpcionesAsync(clase, gestionId: esMovimiento ? gestion : null, id: id, ct: Vida.Token);
+            var nombre = opciones.FirstOrDefault(x => x.Id == id)?.Nombre;
+            if (GestionId != gestion) return;
+            if (!esMovimiento) NombreGestion = nombre;
+            else if (MovimientoId == id) NombreMovimiento = nombre;
+        }
+        catch (HttpRequestException) { } // El identificador sigue disponible si falla el cat?logo.
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+    }
+
+    private async Task Cancelar()
+    {
+        if (Ocupado || Ventana is null) return;
+        if (Ventana.CloseGuard.HasChanges?.Invoke() == true &&
+            !await Workspace.ConfirmAsync("Cerrar ventana", "¿Cerrar la ventana y descartar los cambios?", origin: Ventana)) return;
+        Workspace.Remove(Ventana);
+    }
+    private void CambiarVisibilidad(int id, bool marcado)
+    { if (marcado) Visualizadores.Add(id); else Visualizadores.Remove(id); }
+
+    private Task Completar()
+    {
+        if (string.IsNullOrWhiteSpace(Titulo)) { Fallo("Ingresá un título."); return Task.CompletedTask; }
+        Estado = EstadoAgenda.Realizado;
+        return Guardar();
+    }
+
+    private AgendaPrevisualizacionCambio? Previsualizacion;
+
+    private Task Guardar() => GuardarCore();
+    private Task ResolverCambio(bool comunicar)
+    {
+        if (Previsualizacion is not { } cambio) return Task.CompletedTask;
+        var confirmacion = comunicar ? new AgendaConfirmacionCambio(cambio.Version, cambio.Actual, cambio.Nueva, cambio.Cancelado,
+            cambio.Destinatarios.Where(d => SeleccionComunicaciones.Contains(d.Id)).ToArray(), TextoComunicacion) : null;
+        Previsualizacion = null;
+        return GuardarCore(true, confirmacion);
+    }
+
+    private Task GuardarCore(bool revisar = false, AgendaConfirmacionCambio? confirmacion = null) => Ejecutar(async () =>
+    {
+        if (!PuedeGuardar) return;
+        if (string.IsNullOrWhiteSpace(Titulo) || (FormatoActual != Formato.Tarea && Fecha is null) ||
+            (FormatoActual == Formato.Horario && (Duracion is < 1 or > 10080)) || Fecha?.Year > 9998 || Fecha?.Year < 1900)
+        { Fallo("Revisá el título, la fecha y la duración."); return; }
+
+        var sincronizar = Google && Fecha.HasValue && Estado != EstadoAgenda.Cancelado;
+        if (PuedeEditar && sincronizar && (CuentaGoogle is null ||
+            (CuentaSeleccionada?.Vinculada != true && CuentaGoogle != Evento?.GoogleUsuarioId)))
+        { Fallo("Seleccioná una cuenta Google vinculada o desactivá la sincronización."); return; }
+
+        var datos = Edicion();
+        if (datos.Recordatorios is { Length: > 0 } reglas && (Fecha is null ||
+            reglas.Any(r => r.Minutos is < 0 or > 525600 || (!r.Interno && !r.Email) || r.Usuarios.Length is < 1 or > 25)))
+        { Fallo("Revisá la fecha, anticipación, canales y destinatarios de los recordatorios."); return; }
+        if (!revisar && Id is { } id && Original is { } original &&
+            ((datos.Estado == EstadoAgenda.Cancelado && original.Estado != EstadoAgenda.Cancelado) ||
+             datos.Inicio != original.Inicio || datos.DiaInicio != original.DiaInicio))
+        {
+            var cambio = await Api.PrevisualizarCambioAsync(id, datos, Vida.Token);
+            if (cambio.Destinatarios.Length > 0)
+            {
+                SeleccionComunicaciones.Clear();
+                TextoComunicacion = "";
+                Previsualizacion = cambio;
+                return;
+            }
+        }
+        var anterior = Evento;
+        var creando = !Id.HasValue;
+        var guardado = await Api.GuardarAsync(Id, datos with { Comunicacion = confirmacion }, Vida.Token);
+        Id = guardado.Id;
+        Evento = guardado;
+        Original = datos;
+        Mensaje = null;
+        Api.Notificar();
+        if (anterior?.GestionId is { } previa && previa != guardado.GestionId) Gestiones.NotificarMovimientos(previa);
+        if (guardado.GestionId is { } actual) Gestiones.NotificarMovimientos(actual);
+        if (!PuedeEditar || (!sincronizar && !guardado.GoogleRegistrado))
+        {
+            Google = GoogleOriginal = false;
+            CuentaGoogle = CuentaOriginal = null;
+            CuentaElegida = false;
+            CompletarGuardado(creando);
+            return;
+        }
+
+        try
+        {
+            if (!sincronizar)
+            {
+                if (guardado.GoogleUsuarioId is not { } retirar)
+                { Fallo("El evento quedó guardado en Xurlex. No se identificó la cuenta Google anterior."); return; }
+                await Api.GoogleAsync(guardado.Id, retirar, true, Vida.Token);
+            }
+            else if (sincronizar && CuentaGoogle is { } destino)
+                await Api.GoogleAsync(guardado.Id, destino, false, Vida.Token,
+                    guardado.GoogleRegistrado && guardado.GoogleUsuarioId != destino ? guardado.GoogleUsuarioId : null);
+            Cargar(await Api.ObtenerAsync(guardado.Id, Vida.Token));
+            Original = Edicion();
+            GoogleOriginal = Google;
+            CuentaOriginal = CuentaGoogle;
+            CompletarGuardado(creando);
+        }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
+        { Fallo("El evento quedó guardado en Xurlex. Google Calendar no se pudo confirmar. Podés reintentar el guardado."); }
+        finally { Api.Notificar(); }
+    });
+
+    private void CompletarGuardado(bool creando) =>
+        InformarExito(creando ? "Evento creado correctamente." : "Evento actualizado correctamente.");
+
+    private void InformarExito(string texto)
+    {
+        Workspace.Informar(texto, Origen);
+        if (Ventana is not null) Workspace.Remove(Ventana);
+    }
+
+    private Task Eliminar() => Ejecutar(async () =>
+    {
+        if (Id is not { } id || !PuedeEliminar ||
+            !await Workspace.ConfirmAsync("Eliminar evento", $"¿Eliminar «{Titulo}»?", "Eliminar", origin: Ventana)) return;
+        if (Evento?.GoogleRegistrado == true)
+        {
+            if (Evento.GoogleUsuarioId is not { } usuario)
+            { Fallo("No se identificó la cuenta Google que debe retirar el evento."); return; }
+            await Api.GoogleAsync(id, usuario, true, Vida.Token, paraEliminar: true);
+        }
+        await Api.EliminarAsync(id, Vida.Token);
+        Original = Edicion();
+        GoogleOriginal = Google;
+        Api.Notificar();
+        if (Evento?.GestionId is { } gestion) Gestiones.NotificarMovimientos(gestion);
+        InformarExito("Evento eliminado correctamente.");
+    });
+
+    private void AbrirGestion() { if (GestionId is { } id) Gestiones.Expediente(id); }
+
+    private void AbrirPersona()
+    {
+        if (PersonaId is { } id)
+            Workspace.Open(new("persona", id.ToString(), PersonaVinculada, typeof(PersonaFicha),
+                new Dictionary<string, object> { [nameof(PersonaFicha.Id)] = id }));
+    }
+
+    private Task AbrirMovimiento() => Ejecutar(async () =>
+    {
+        if (GestionId is not { } id || MovimientoId is not { } movimiento) return;
+        var gestion = await GestionesApi.ObtenerPorIdAsync(id);
+        var proceso = gestion?.ProcesoJudicial?.Id ?? gestion?.ProcesoExtrajudicial?.Id;
+        if (gestion is not null && proceso.HasValue) Gestiones.MovimientoDetalle(gestion, proceso.Value, movimiento);
+        else Fallo("No se pudo abrir el movimiento vinculado.");
+    });
+
+    private void Fallo(string mensaje) { Mensaje = mensaje; Error = true; }
+    private async Task Ejecutar(Func<Task> accion)
+    {
+        if (Ocupado) return;
+        Ocupado = true; Error = false; Mensaje = null;
+        try { await accion(); }
+        catch (HttpRequestException e) { Fallo(e.Message); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (System.Text.Json.JsonException) { Fallo("La respuesta de Agenda no se pudo leer."); }
+        finally { Ocupado = false; }
+    }
+
+    public void Dispose()
+    {
+        if (Ventana is not null) { Ventana.CloseGuard.Busy = null; Ventana.CloseGuard.HasChanges = null; }
+        Vida.Cancel();
+        foreach (var selector in Selectores) Workspace.Remove(selector);
+        Vida.Dispose();
+    }
+}

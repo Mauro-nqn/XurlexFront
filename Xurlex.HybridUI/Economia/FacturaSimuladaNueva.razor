@@ -1,0 +1,1019 @@
+@namespace Xurlex.HybridUI.Economia
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@using Xurlex.HybridUI.Presupuestos
+@inject IApiRequestSender Sender
+@inject AuthenticationStateProvider Autenticacion
+@inject Xurlex.HybridUI.Workspace.WorkspaceWindowService Workspace
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<section @ref="Superficie" class="facturador p-2 d-flex flex-column h-100 gap-2">
+    <h2 class="h5">@(Interna ? "Nueva " + Operacion.ToLowerInvariant() : "Nueva factura · Simulación sin validez fiscal")</h2>
+    @if (Guardando && EsHomologacion) { <p class="small mb-0" role="status">Consultando la serie y solicitando autorización a ARCA…</p> }
+    @if (Error is not null) { <p class="alert alert-warning" role="alert">@Error</p> }
+    @if (Homologada is { } resultadoHomo)
+    {
+        <FacturacionHomologacionListado Operacion="resultadoHomo.Operacion" />
+        <div class="d-flex gap-2">
+            <button class="btn btn-sm btn-outline-primary" @onclick="() => FacturacionV2Route.Nueva(Workspace)">Nueva factura</button>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="CancelarAsync">Cerrar</button>
+        </div>
+    }
+    else if (Emitida is { } id)
+    {
+        <p role="status">Comprobante registrado (#@id).</p>
+        @if (Interna) { <button class="btn btn-sm btn-outline-primary" @onclick="() => FacturacionV2Route.Ver(Workspace, id)">Abrir comprobante</button> }
+    }
+    else if (Tipos.Length > 0)
+    {
+        <div class="facturador-contenido">
+        <fieldset disabled="@Bloqueado" class="facturador-cuerpo" @oninput="MarcarCambio" @onchange="MarcarCambio">
+            <div class="facturador-datos">
+                <div class="facturador-cabecera">
+                    <div class="facturador-partes">
+                        @if (Interna)
+                        {
+                            <label class="campo-emisor">Profesional emisor
+                                <select class="form-select form-select-sm" disabled="@(AccionInicial == "anular")" @bind="EmisorId" @bind:after="CambiarEmisorAsync">
+                                    <option value="0">Seleccioná un profesional</option>
+                                    @foreach (var emisor in Emisores) { <option value="@emisor.Id">@emisor.Nombre</option> }
+                                </select>
+                            </label>
+                            @if (Emisores.FirstOrDefault(u => u.Id == EmisorId) is { } emisorActual)
+                            {
+                                <p class="facturador-dato">CUIT @emisorActual.Cuit · @emisorActual.Condicion</p>
+                            }
+                        }
+                        <div class="facturador-receptor">
+                            <div class="facturador-receptor-acciones">
+                                <strong>Receptor</strong>
+                                @if (Interna && PuedeBuscarReceptor && Seleccion is null && AccionInicial != "anular")
+                                {
+                                    <button type="button" data-buscar-receptor class="btn btn-sm btn-outline-secondary" @onclick="AbrirSelector">
+                                        @(Cliente is null ? "Buscar cliente (F1)" : "Cambiar cliente (F1)")
+                                    </button>
+                                }
+                            </div>
+                            <SelectorClienteEconomico @key="Cliente?.Id" Cliente="Cliente" Seleccionado="Elegir"
+                                PuedeBuscar="PuedeBuscarReceptor" BuscarClientes="BuscarCliente" Autocompletar="true" Compacto="true"
+                                CambiarDesdeExterior="Interna" />
+                            <div class="facturador-consultas">
+                                @if (Operacion != "Factura")
+                                {
+                                    <button class="btn btn-sm btn-outline-primary" type="button" disabled="@(Clasificacion is null || AccionInicial == "anular")" @onclick="AbrirAsociado">@(Asociado is null ? "Asociar factura" : $"Origen {Asociado.Punto:D4}-{Asociado.Numero:D8}")</button>
+                                }
+                                @if (Interna && !EsHomologacion && Cliente is not null && Operacion != "Nota de crédito")
+                                {
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@CargandoCreditos" @onclick="AbrirCobros">Cobros y anticipos</button>
+                                    <small>Disponibles @PresupuestosV2Api.Importe(Creditos.Sum(c => c.Disponible))@(CreditosTotal > Creditos.Length ? "+" : "") · Aplicados @PresupuestosV2Api.Importe(TotalAnticipos)</small>
+                                }
+                            </div>
+                            @if (EsHomologacion && Cliente is not null)
+                            {
+                                <details class="facturador-detalle">
+                                    <summary>Datos fiscales de impresión</summary>
+                                    <div class="facturador-pares">
+                                        <label>Razón social <input class="form-control form-control-sm" maxlength="160" @bind="NombreManual" placeholder="@Cliente.NombreVisible" /></label>
+                                        <label>Domicilio <input class="form-control form-control-sm" maxlength="200" @bind="DomicilioManual" placeholder="@Cliente.Domicilio" /></label>
+                                    </div>
+                                </details>
+                            }
+                        </div>
+                    </div>
+                    @if (Interna)
+                    {
+                        <div class="marca-tipo" aria-label="@(EsHomologacion ? "Clasificación fiscal" : "Letra comercial")">
+                            <strong>@(Clasificacion?.Letra ?? "—")</strong>
+                            <small>@(EsHomologacion && Clasificacion is { } fiscal ? $"WSFE {fiscal.Codigo:D3}" : EsHomologacion ? "Pendiente" : "INTERNO · PV 0")</small>
+                        </div>
+                    }
+                    <div class="facturador-documento">
+                        @if (Interna)
+                        {
+                            <div class="facturador-pares">
+                                <label>Tipo de operación
+                                    <select class="form-select form-select-sm" disabled="@(Seleccion is not null || AccionInicial == "anular")" @bind="Operacion" @bind:after="CambiarOperacion">
+                                        <option>Factura</option>
+                                        <option>Nota de crédito</option>
+                                        <option>Nota de débito</option>
+                                    </select>
+                                </label>
+                                <div class="facturador-numeracion">
+                                    <span class="facturador-ambiente">@AmbienteVisible</span>
+                                    <span>Número a asignar</span>
+                                </div>
+                                <label>Punto de venta
+                                    <select class="form-select form-select-sm" disabled="@(AccionInicial == "anular")" @bind="PuntoSeleccionado" @bind:after="CambiarPunto">
+                                        @foreach (var punto in Puntos.Where(p => p.Numero == 0))
+                                        { <option value="0">0000 · Interno</option> }
+                                        @foreach (var numero in PuntosElectronicos)
+                                        {
+                                            <option value="@numero" disabled="@(!PuedeElegirPunto(numero))">
+                                                @numero.ToString("D4") · @(Habilitacion?.Manuales.Contains(numero) == true ? "Prueba manual" : CatalogoArca?.EstadoDe(numero))
+                                            </option>
+                                        }
+                                    </select>
+                                </label>
+                                <label>Fecha <input @ref="CampoFecha" class="form-control form-control-sm" type="date" @bind="Fecha" /></label>
+                                <label>Concepto fiscal
+                                    <select class="form-select form-select-sm" @bind="ConceptoFiscal">
+                                        <option value="1">Productos</option><option value="2">Servicios</option><option value="3">Productos y servicios</option>
+                                    </select>
+                                </label>
+                                <label>Forma de venta
+                                    <select class="form-select form-select-sm" @bind="Venta" disabled="@(Operacion == "Nota de crédito")">
+                                        <option value="@FormaVenta.CuentaCorriente">Cuenta corriente</option><option value="@FormaVenta.Contado">Contado</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <div class="facturador-consultas">
+                                @if (EsHomologacion && ConceptoFiscal != 1)
+                                {
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" aria-expanded="@PeriodoAbierto"
+                                            @onclick="() => PeriodoAbierto = !PeriodoAbierto">Período de servicios</button>
+                                }
+                                @if (EsHomologacion)
+                                {
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(ConsultandoSerie || Clasificacion is null)"
+                                            @onclick="ConsultarSerieAsync">@(ConsultandoSerie ? "Consultando…" : "Consultar serie")</button>
+                                }
+                                @if (EmisorId > 0)
+                                {
+                                    <PermisoView Permiso="Roles.Editar">
+                                        <button type="button" class="btn btn-sm btn-outline-secondary"
+                                            @onclick="() => ParametrosFiscalesRoute.Abrir(Workspace, false, EmisorId)">Consultar puntos de venta</button>
+                                    </PermisoView>
+                                }
+                            </div>
+                            @if (EsHomologacion && ConceptoFiscal != 1)
+                            {
+                                <div class="facturador-periodo @(!PeriodoAbierto ? "d-none" : null)">
+                                    <label>Servicios desde <input @ref="CampoDesde" type="date" class="form-control form-control-sm" @bind="ServicioDesde" /></label>
+                                    <label>Hasta <input @ref="CampoHasta" type="date" class="form-control form-control-sm" @bind="ServicioHasta" /></label>
+                                    <label>Vencimiento <input @ref="CampoVencimiento" type="date" class="form-control form-control-sm" @bind="VencimientoPago" /></label>
+                                </div>
+                            }
+                            @if (EsHomologacion && SerieVigente is { } serie)
+                            {
+                                <small>Último @serie.UltimoNumero · Fecha @(serie.UltimaFecha?.ToString("dd/MM/yyyy") ?? "—") · Próximo estimado @serie.ProximoNumero</small>
+                            }
+                        }
+                        else
+                        {
+                            <div class="facturador-pares">
+                                <label>Fecha <input @ref="CampoFecha" class="form-control form-control-sm" type="date" @bind="Fecha" /></label>
+                                <label>Tipo local de prueba
+                                    <select class="form-select form-select-sm" @bind="Tipo">
+                                        @foreach (var t in Tipos) { <option value="@t.Id">@t.Nombre</option> }
+                                    </select>
+                                </label>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+            <div class="facturador-grilla">
+            <table class="table table-sm align-middle">
+                <thead class="table-light"><tr><th class="desc">Descripción</th><th class="cant">Cantidad</th><th class="precio">@(Clasificacion?.Letra == "C" ? "Precio unitario" : "Precio unitario neto")</th><th class="iva">IVA</th><th class="importe text-end">Total</th><th class="quitar"><span class="visually-hidden">Acciones</span></th></tr></thead>
+                <tbody>
+            @foreach (var item in Conceptos)
+            {
+                <tr @key="item">
+                    <td>
+                        <div class="input-group input-group-sm descripcion-concepto">
+                            <textarea @ref="item.CampoDescripcion" class="form-control" aria-label="Descripción" rows="1" wrap="off"
+                                maxlength="250" readonly="@(Seleccion is not null || AccionInicial == "anular")" @bind="item.Descripcion" @bind:event="oninput"></textarea>
+                            <button type="button" class="btn btn-outline-secondary" aria-label="Ampliar descripción"
+                                title="Ampliar descripción" aria-expanded="@(DescripcionAmpliada == item)"
+                                @onclick="() => AlternarDescripcion(item)">…</button>
+                        </div>
+                    </td>
+                    <td>
+                        @if (Seleccion is not null)
+                        {
+                            <input @ref="item.CampoCantidad" class="form-control form-control-sm text-end" aria-label="Cantidad"
+                                   value="@item.Cantidad.ToString("N2", PresupuestosV2Api.Cultura)" title="@item.CantidadTexto" readonly />
+                        }
+                        else
+                        {
+<input @ref="item.CampoCantidad" class="form-control form-control-sm text-end" aria-label="Cantidad" inputmode="decimal" readonly="@(Seleccion is not null || AccionInicial == "anular")" @bind="item.CantidadTexto" @bind:event="oninput" />
+                        }
+                    </td>
+                    <td><EntradaDecimalArgentina @ref="item.CampoPrecio" Clase="form-control form-control-sm text-end" Etiqueta="Precio neto"
+                            SoloLectura='@(Seleccion is not null || AccionInicial == "anular")'
+                            @bind-Texto="item.PrecioTexto" AlPulsar="e => AvanzarLinea(e, item)" /></td>
+                    <td><select class="form-select form-select-sm text-end" aria-label="IVA" @bind="item.IvaId" @bind:after="() => { item.IvaEditado = true; }" disabled="@(AccionInicial == "anular" || Seleccion is not null || Asociado?.Renglones is not null || Interna && Clasificacion?.DiscriminaIva != true)">
+                        @foreach (var i in Alicuotas) { <option value="@i.Id">@i.Porcentaje %</option> }
+                    </select></td>
+                    <td class="text-end text-nowrap">@PresupuestosV2Api.Importe(TotalLinea(item))</td>
+                    <td><button class="btn btn-sm btn-outline-danger" disabled="@(AccionInicial == "anular" || Seleccion is not null || Conceptos.Count <= 1)" @onclick="() => Conceptos.Remove(item)">Quitar</button></td>
+                </tr>
+                @if (DescripcionAmpliada == item)
+                {
+                    <tr><td colspan="6">
+                        <div class="descripcion-ampliada">
+                            <label class="d-block">Descripción ampliada
+                                <textarea @ref="CampoDescripcionAmpliada" class="form-control form-control-sm" rows="3" maxlength="250"
+                                    readonly="@(Seleccion is not null || AccionInicial == "anular")" @bind="item.Descripcion" @bind:event="oninput"></textarea>
+                            </label>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => AlternarDescripcion(item)">Cerrar descripción</button>
+                        </div>
+                    </td></tr>
+                }
+            }
+                </tbody>
+            </table>
+            </div>
+            <button class="btn btn-sm btn-outline-secondary agregar-concepto" disabled="@(AccionInicial == "anular" || Seleccion is not null || Asociado?.Renglones is not null || Conceptos.Count >= 100)" type="button" @onclick="AgregarConFoco">Agregar concepto</button>
+        </fieldset>
+        <div class="facturador-pie">
+            <div class="facturador-origen">
+                <label class="d-block">Observaciones <textarea class="form-control form-control-sm" rows="@(Seleccion is null ? 2 : 1)" maxlength="500" disabled="@(Guardando || Confirmando || Pendiente is not null)" @bind="Observaciones" @bind:event="oninput"></textarea></label>
+                <div class="facturador-origen-acciones">
+                    @if (Seleccion is { } origen)
+                    {
+                        <button class="btn btn-sm btn-link" type="button" @onclick="() => PresupuestosV2Route.AbrirFicha(Workspace, origen.Ficha.Id)">Presupuesto #@(origen.Ficha.Id)@(origen.Ficha.Gestion)</button>
+                        <small>@ResumenOrigen</small>
+                        <button type="button" class="btn btn-sm btn-link" disabled="@Bloqueado" @onclick="AbrirPresupuesto">Modificar selección</button>
+                    }
+                    else
+                    {
+                        <small>@(Asociado is null ? "Origen: carga directa" : $"Factura asociada {Asociado.Punto:D4}-{Asociado.Numero:D8}")</small>
+                        @if (Operacion == "Nota de crédito" && Asociado?.SaldoAcreditable is decimal maximo)
+                        { <small>Saldo acreditable @PresupuestosV2Api.Importe(maximo)</small> }
+                        @if (AccionInicial == "anular" && Asociado is not null)
+                        {
+                            <label>Motivo de anulación <input class="form-control form-control-sm" maxlength="500" disabled="@Bloqueado" @bind="MotivoAnulacion" @bind:event="oninput" /></label>
+                        }
+                        @if (Asociado?.Renglones is not null && Operacion == "Nota de crédito" && AccionInicial != "anular")
+                        {
+                            <label>¿Los conceptos acreditados deben quedar nuevamente pendientes de facturar?
+                                <select disabled="@Bloqueado" @bind="ModoNota">
+                                    <option value="Revertir">Sí, permitir facturarlos nuevamente</option>
+                                    <option value="Monetaria">No, solamente reducir el importe adeudado</option>
+                                </select>
+                            </label>
+                            <small>@EfectoNota</small>
+                        }
+                        @if (PuedePresupuestos && Operacion == "Factura")
+                        {
+                            <button type="button" disabled="@Bloqueado" class="btn btn-sm btn-link" @onclick="AbrirPresupuesto">Cargar desde presupuesto</button>
+                        }
+                    }
+                </div>
+            </div>
+            <dl class="facturador-totales">
+                <dt>Subtotal neto</dt><dd>@PresupuestosV2Api.Importe(Neto)</dd>
+                <dt>IVA</dt><dd>@PresupuestosV2Api.Importe(Impuesto)</dd>
+                @foreach (var iva in DesgloseIva)
+                {
+                    <dt class="detalle-iva">IVA @iva.Porcentaje.ToString("0.##", PresupuestosV2Api.Cultura) %</dt>
+                    <dd class="detalle-iva">@PresupuestosV2Api.Importe(iva.Importe)</dd>
+                }
+                <dt class="total-final">Total</dt><dd class="total-final">@PresupuestosV2Api.Importe(Neto + Impuesto)</dd>
+            </dl>
+        </div>
+        </div>
+        <footer class="facturador-acciones">
+        <div>
+        @if (Ventana is not null) { <button class="btn btn-sm btn-outline-secondary" disabled="@Guardando" @onclick="CancelarAsync">Cancelar</button> }
+        </div>
+        <div class="facturador-acciones-principales">
+        <button type="button" class="btn btn-sm btn-outline-primary" disabled="@(Guardando || Conceptos.Count == 0)" @onclick="AbrirVistaPrevia">Vista previa</button>
+        <button class="btn btn-sm btn-primary" disabled="@(CargandoOrigen || Guardando || Confirmando || Clasificando || Cliente is null || Interna && (Operacion != "Factura" && Asociado is null || Clasificacion is null || (EsHomologacion ? !PuedeElegirPunto(PuntoSeleccionado) : !PuedeEmitirInterno || !CobroValido)) || !EsHomologacion && (Neto <= 0 || !Conceptos.All(c => c.Precio > 0 && !string.IsNullOrWhiteSpace(c.Descripcion))))" @onclick="EmitirAsync">@(Pendiente is null ? (EsHomologacion ? "Solicitar CAE de prueba" : Interna ? "Emitir comprobante interno" : "Registrar simulación") : "Reintentar la misma operación")</button>
+        </div>
+        </footer>
+    }
+</section>
+
+@code {
+    private readonly CancellationTokenSource Vida = new();
+    private ElementReference Superficie;
+    private IJSObjectReference? Atajos;
+    private string AmbienteVisible => EsHomologacion ? "Homologación · Sin efectos económicos" : Interna ? "Interno no fiscal" : "Simulación";
+
+    [Parameter] public Guid? HomologacionInicial { get; set; }
+    [Parameter] public int? ComprobanteInicial { get; set; }
+    [Parameter] public string? AccionInicial { get; set; }
+    private string? MotivoAnulacion;
+    [Parameter] public int? PresupuestoInicial { get; set; }
+    private SeleccionContrato? Seleccion;
+    private bool PuedePresupuestos, AperturaInicial, CargandoOrigen;
+    private string ModoNota = "Monetaria";
+    private string EfectoNota => Asociado?.Renglones is null ? "" : ModoNota == "Revertir"
+        ? $"Compensa {PresupuestosV2Api.Importe(Neto + Impuesto)} y rehabilita las cantidades de los renglones seleccionados, sujeto a la validación del contrato."
+        : $"Compensa {PresupuestosV2Api.Importe(Neto + Impuesto)}. Conserva las cantidades facturadas del presupuesto.";
+    private bool Bloqueado => CargandoOrigen || Guardando || Confirmando || Clasificando || Pendiente is not null ||
+        Emitida.HasValue || Homologada is not null;
+    private decimal Contractual => EsHomologacion ? 0 : Seleccion?.Anticipo ?? 0;
+    private string ResumenOrigen => Seleccion is not { } s ? "" :
+        $"{(s.Ficha.Pendiente == Neto + Impuesto ? "Total" : "Parcial")} · Antes {PresupuestosV2Api.Importe(s.Ficha.Pendiente)} · Selección {PresupuestosV2Api.Importe(Neto + Impuesto)} · Resta {PresupuestosV2Api.Importe(s.Ficha.Pendiente - Neto - Impuesto)}";
+
+    private void AbrirPresupuesto()
+    {
+        if (Ventana is null || !PuedePresupuestos || Operacion != "Factura" || Bloqueado) return;
+        Workspace.Open(new("seleccion-presupuesto-factura", Ventana.Id.ToString(), "Partidas facturables", typeof(SelectorPresupuestoFactura),
+            new Dictionary<string, object>
+            {
+                [nameof(SelectorPresupuestoFactura.PresupuestoId)] = Seleccion?.Ficha.Id ?? PresupuestoInicial ?? 0,
+                [nameof(SelectorPresupuestoFactura.Cliente)] = Cliente!,
+                [nameof(SelectorPresupuestoFactura.Anterior)] = Seleccion!,
+                [nameof(SelectorPresupuestoFactura.Elegir)] = (Func<SeleccionContrato,Task<bool>>)ElegirPresupuesto
+            }, InitialWidth: 1100, OwnerId: Ventana.Id));
+    }
+
+    private async Task<bool> ElegirPresupuesto(SeleccionContrato nueva)
+    {
+        bool Valido() => !Vida.IsCancellationRequested && !Bloqueado && Operacion == "Factura" &&
+            (Cliente is null || Cliente.Id == nueva.Ficha.Cliente.Id);
+        if (!Valido()) return false;
+        if ((Seleccion is null && Conceptos.Any(x => x.Descripcion.Length > 0 || x.Precio > 0) ||
+            Pagos.Count > 0 || Creditos.Any(c => c.Importe > 0)) &&
+            !await Workspace.ConfirmAsync("Cargar presupuesto", "Se reemplazarán los conceptos y la selección de cobro.", "Reemplazar", origin: Workspace.Active))
+            return false;
+        if (!Valido()) return false;
+        CargandoOrigen = true;
+        try
+        {
+            if (Seleccion is null && string.IsNullOrWhiteSpace(Observaciones))
+                Observaciones = nueva.Ficha.ObservacionesPublicas is { } publicas ? publicas[..Math.Min(500, publicas.Length)] : null;
+            Seleccion = nueva;
+            Editado = true;
+            DescripcionAmpliada = null;
+            Conceptos.Clear();
+            Conceptos.AddRange(nueva.Lineas.Select(x => new Renglon
+            {
+                Descripcion = x.Fila.Descripcion, IvaId = x.Fila.IvaId, IvaEditado = true,
+                PrecioTexto = x.Fila.Precio.ToString(PresupuestosV2Api.Cultura),
+                CantidadTexto = x.Cantidad.ToString(PresupuestosV2Api.Cultura)
+            }));
+            await Elegir(nueva.Ficha.Cliente);
+            return true;
+        }
+        finally { CargandoOrigen = false; if (!Vida.IsCancellationRequested) await InvokeAsync(StateHasChanged); }
+    }
+
+    private bool Editado;
+    private void MarcarCambio() => Editado = true;
+    private FacturaAsociada? Asociado;
+    private void CambiarPunto()
+    {
+        Asociado = null;
+        ConsultaSerie = null;
+        Pagos.Clear();
+        foreach (var credito in Creditos) credito.Texto = "";
+        foreach (var hija in Workspace.Windows.Where(w => w.Descriptor.OwnerId == Ventana?.Id &&
+            w.Descriptor.Module is "asociado-factura" or "cobros-factura").ToArray()) Workspace.Remove(hija);
+    }
+
+    private async Task CambiarOperacion()
+    {
+        CambiarPunto();
+        if (Operacion == "Nota de crédito") Venta = FormaVenta.CuentaCorriente;
+        await ReclasificarAsync();
+    }
+
+    private void AbrirAsociado()
+    {
+        if (AccionInicial == "anular" || Ventana is null || Cliente is null || Clasificacion is null) return;
+        var origen = (EmisorId, Cliente.Id, PuntoSeleccionado, Operacion);
+        bool Vigente() => !Vida.IsCancellationRequested && Pendiente is null && !Guardando && !Confirmando && !Emitida.HasValue && Homologada is null &&
+            Cliente is not null && origen == (EmisorId, Cliente.Id, PuntoSeleccionado, Operacion);
+        Workspace.Open(new("asociado-factura", Ventana.Id.ToString(), "Asociar factura", typeof(SelectorAsociado),
+            new Dictionary<string, object>
+            {
+                [nameof(SelectorAsociado.EmisorId)] = EmisorId,
+                [nameof(SelectorAsociado.PersonaId)] = Cliente.Id,
+                [nameof(SelectorAsociado.Cliente)] = Cliente.NombreVisible,
+                [nameof(SelectorAsociado.Homologacion)] = EsHomologacion,
+                [nameof(SelectorAsociado.Elegir)] = (Func<FacturaAsociada, bool, Task<bool>>)(async (fila, copiar) =>
+                {
+                    if (!Vigente()) return false;
+                    if (copiar || fila.Renglones is not null)
+                    {
+                        if (fila.Conceptos.Length is 0 or > 100 || fila.Conceptos.Any(c => !Alicuotas.Any(i => i.Id == c.IvaId))) return false;
+                        if (Conceptos.Any(c => c.Precio != 0 || c.Descripcion.Length > 0) &&
+                            !await Workspace.ConfirmAsync("Recuperar conceptos", "Se reemplazarán las líneas actuales.", "Reemplazar", origin: Workspace.Active)) return false;
+                        if (!Vigente()) return false;
+                        Conceptos.Clear();
+                        var usarCredito = Operacion == "Nota de crédito" && fila.ConceptosCredito is not null;
+                        var origenLineas = usarCredito ? fila.ConceptosCredito! : fila.Conceptos;
+                        var ids = usarCredito ? fila.RenglonesCredito : fila.Renglones;
+                        if (origenLineas.Length == 0) { Error = "La factura no tiene saldo acreditable."; Conceptos.Add(new()); return false; }
+                        Conceptos.AddRange(origenLineas.Select((c, i) => new Renglon { OriginalId = ids?[i] ?? 0, Descripcion = c.Descripcion,
+                            CantidadTexto = c.Cantidad.ToString(PresupuestosV2Api.Cultura),
+                            PrecioTexto = c.Precio.ToString(PresupuestosV2Api.Cultura), IvaId = c.IvaId }));
+                    }
+                    ModoNota = "Monetaria";
+                    Asociado = fila;
+                    Editado = true;
+                    await InvokeAsync(StateHasChanged);
+                    return true;
+                })
+            }, InitialWidth: 900, OwnerId: Ventana?.Id));
+    }
+
+    private string Operacion = "Factura";
+    private void AbrirCobros()
+    {
+        if (Ventana is null || Cliente is null || EsHomologacion || CargandoCreditos || Pendiente is not null) return;
+        var emisor = EmisorId;
+        Workspace.Open(new("cobros-factura", Ventana.Id.ToString(), "Cobros y anticipos", typeof(CobrosFactura),
+            new Dictionary<string, object>
+            {
+                [nameof(CobrosFactura.PersonaId)] = Cliente.Id,
+                [nameof(CobrosFactura.Contado)] = Contado,
+                [nameof(CobrosFactura.Contractual)] = Contractual,
+                [nameof(CobrosFactura.Total)] = Neto + Impuesto,
+                [nameof(CobrosFactura.Medios)] = Medios.Select(m => (m.Id, m.Nombre)).ToArray(),
+                [nameof(CobrosFactura.Pagos)] = Pagos.Select(p => new PagoNuevo { Medio = p.Medio, Texto = p.Texto, Referencia = p.Referencia }).ToList(),
+                [nameof(CobrosFactura.Creditos)] = Creditos.Select(c => new CreditoAplicable(c.Recibo) { Texto = c.Texto }).ToArray(),
+                [nameof(CobrosFactura.CreditosPagina)] = CreditosPagina,
+                [nameof(CobrosFactura.CreditosTotal)] = CreditosTotal,
+                [nameof(CobrosFactura.Confirmar)] = (Func<CobrosFactura, Task<bool>>)(async seleccion =>
+                {
+                    if (Vida.IsCancellationRequested || Pendiente is not null || Guardando || Confirmando || Emitida.HasValue || Homologada is not null || EsHomologacion ||
+                        emisor != EmisorId || seleccion.PersonaId != Cliente?.Id || seleccion.Contado != Contado ||
+                        seleccion.Total != Neto + Impuesto || Operacion == "Nota de crédito") return false;
+                    Creditos = seleccion.Creditos;
+                    CreditosPagina = seleccion.CreditosPagina;
+                    CreditosTotal = seleccion.CreditosTotal;
+                    Pagos.Clear();
+                    if (Contado) Pagos.AddRange(seleccion.Pagos);
+                    await InvokeAsync(StateHasChanged);
+                    return true;
+                })
+            }, InitialWidth: 900, OwnerId: Ventana?.Id));
+    }
+
+    private void AbrirSelector()
+    {
+        if (AccionInicial == "anular" || Seleccion is not null || !PuedeBuscarReceptor || Guardando || Confirmando || Clasificando || Pendiente is not null) return;
+        Workspace.Open(new("selector-receptor-factura", Ventana?.Id.ToString(), "Seleccionar receptor", typeof(SelectorReceptorFactura),
+            new Dictionary<string, object> { [nameof(SelectorReceptorFactura.Elegir)] = (Func<ClientePresupuesto, Task>)(cliente =>
+                InvokeAsync(async () =>
+                {
+                    if (Seleccion is not null || Vida.IsCancellationRequested || Guardando || Confirmando || Clasificando || Pendiente is not null || Emitida.HasValue || Homologada is not null) return;
+                    await Elegir(cliente);
+                    StateHasChanged();
+                })) }, InitialWidth: 830, OwnerId: Ventana?.Id));
+    }
+
+    private void AbrirVistaPrevia() => Workspace.Open(new("vista-previa-factura", Ventana?.Id.ToString(), "Vista previa de factura",
+        typeof(FacturaBorradorVista), new Dictionary<string, object>
+        {
+            [nameof(FacturaBorradorVista.Presupuesto)] = Seleccion is null ? "" : $"Presupuesto #{Seleccion.Ficha.Id} · {ResumenOrigen}",
+            [nameof(FacturaBorradorVista.Origen)] = Asociado is null ? "" : $"{EconomiaApi.NumeroComprobante(1, Asociado.Punto, Asociado.Numero)}{(EfectoNota.Length == 0 ? "" : " · " + EfectoNota)}",
+            [nameof(FacturaBorradorVista.Tipo)] = Interna ? $"{Operacion} {Clasificacion?.Letra}" : "Comprobante",
+            [nameof(FacturaBorradorVista.Ambiente)] = AmbienteVisible,
+            [nameof(FacturaBorradorVista.Punto)] = PuntoSeleccionado,
+            [nameof(FacturaBorradorVista.Emisor)] = Emisores.FirstOrDefault(e => e.Id == EmisorId)?.Nombre ?? "Emisor pendiente",
+            [nameof(FacturaBorradorVista.Receptor)] = Cliente is { } c
+                ? string.Join(" · ", new[] { NombreManual ?? c.NombreVisible, c.Cuit ?? c.Dni, c.CondicionIva }.Where(x => !string.IsNullOrWhiteSpace(x)))
+                : "Receptor pendiente",
+            [nameof(FacturaBorradorVista.Venta)] = Contado ? "Contado" : "Cuenta corriente",
+            [nameof(FacturaBorradorVista.Fecha)] = Fecha,
+            [nameof(FacturaBorradorVista.Lineas)] = Conceptos.Select(c => new FacturaBorradorVista.Linea(c.Descripcion, c.Cantidad, c.Precio, TotalLinea(c))).ToArray(),
+            [nameof(FacturaBorradorVista.Neto)] = Neto,
+            [nameof(FacturaBorradorVista.Iva)] = Impuesto,
+            [nameof(FacturaBorradorVista.Observaciones)] = Observaciones ?? ""
+        }, AllowMultiple: true, InitialWidth: 870, OwnerId: Ventana?.Id));
+    private EconomiaApi Api => new(Sender);
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    [Parameter] public bool Interna { get; set; }
+    [Parameter] public ClientePresupuesto? ClienteInicial { get; set; }
+    private EmisorFactura[] Emisores = [];
+    private int EmisorId;
+    private int ConceptoFiscal = 2;
+    private PuntoFacturacion[] Puntos = [];
+    private EstadoPuntosArca? CatalogoArca;
+    private HabilitacionHomologacion? Habilitacion;
+    private ResultadoHomologacion? Homologada;
+    private int PuntoSeleccionado;
+    private DateOnly? DesdeManual, HastaManual, VencimientoManual;
+    private bool PeriodoAbierto;
+    private Renglon? DescripcionAmpliada;
+    private ElementReference CampoDescripcionAmpliada;
+    private bool EnfocarDescripcionAmpliada;
+    private void AlternarDescripcion(Renglon renglon)
+    {
+        if (DescripcionAmpliada == renglon)
+        {
+            DescripcionAmpliada = null;
+            CampoPendiente = renglon.CampoDescripcion;
+        }
+        else
+        {
+            DescripcionAmpliada = renglon;
+            EnfocarDescripcionAmpliada = true;
+        }
+    }
+
+    private ElementReference? CampoPendiente;
+    private bool DesdeEditado, HastaEditado, VencimientoEditado, Confirmando;
+    private ElementReference CampoFecha, CampoDesde, CampoHasta, CampoVencimiento;
+    private bool ConsultandoSerie;
+    private (int Emisor, int Cliente, int Punto, int Concepto) ClaveSerie => (EmisorId, Cliente?.Id ?? 0, PuntoSeleccionado, ConceptoFiscal);
+    private ((int Emisor, int Cliente, int Punto, int Concepto) Clave, SerieHomologacionVista Datos)? ConsultaSerie;
+    private SerieHomologacionVista? SerieVigente => ConsultaSerie is { } serie && serie.Clave == ClaveSerie ? serie.Datos : null;
+
+    private async Task ConsultarSerieAsync()
+    {
+        if (ConsultandoSerie || !EsHomologacion || Cliente is null || Clasificacion is null) return;
+        var clave = ClaveSerie;
+        var operacion = Operacion;
+        ConsultaSerie = null;
+        ConsultandoSerie = true;
+        Error = null;
+        try
+        {
+            var datos = await Api.SerieHomologacionAsync(clave.Emisor, clave.Cliente, clave.Punto, clave.Concepto, Vida.Token, Operacion);
+            if (clave == ClaveSerie && operacion == Operacion) ConsultaSerie = (clave, datos);
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { Error = "No se pudo consultar la última numeración de esta serie."; }
+        finally { ConsultandoSerie = false; }
+    }
+
+    private DateOnly FechaArgentina;
+    private string? NombreManual, DomicilioManual;
+    private DateOnly? ServicioDesde { get => DesdeEditado ? DesdeManual : Fecha; set { DesdeManual = value; DesdeEditado = true; } }
+    private DateOnly? ServicioHasta { get => HastaEditado ? HastaManual : Fecha; set { HastaManual = value; HastaEditado = true; } }
+    private DateOnly? VencimientoPago { get => VencimientoEditado ? VencimientoManual : Fecha; set { VencimientoManual = value; VencimientoEditado = true; } }
+    private bool EsHomologacion => Interna && PuntoSeleccionado > 0;
+    private bool PuedeElegirPunto(int numero) => Habilitacion is { Habilitada: true } h &&
+        (h.Manuales.Contains(numero) || h.Oficiales.Contains(numero)) &&
+        CatalogoArca?.Consulta?.Puntos.Any(p => p.Numero == numero && (p.Bloqueado || p.Baja.HasValue || p.Modalidad != "CAE")) != true;
+    private IEnumerable<int> PuntosElectronicos => (CatalogoArca?.Consulta?.Puntos.Select(p => p.Numero) ?? [])
+        .Concat(CatalogoArca?.Verificados.Select(p => p.Punto.Numero) ?? []).Concat(Habilitacion?.Manuales ?? [])
+        .Concat(PuntoSeleccionado > 0 ? [PuntoSeleccionado] : Array.Empty<int>()).Distinct().Order();
+
+    private async Task CargarPuntosArcaAsync()
+    {
+        CatalogoArca = null;
+        Habilitacion = null;
+        if (EmisorId <= 0) return;
+        var emisor = EmisorId;
+        try
+        {
+            var catalogo = await Api.PuntosArcaAsync(emisor, Vida.Token);
+            var habilitacion = await Api.HabilitacionHomologacionAsync(emisor, Vida.Token);
+            if (EmisorId == emisor) { CatalogoArca = catalogo; Habilitacion = habilitacion; }
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { Error = "No se pudo consultar el catálogo de puntos de este emisor."; }
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (PresupuestoInicial.HasValue && !AperturaInicial && Tipos.Length > 0 && !Bloqueado)
+        {
+            AperturaInicial = true;
+            AbrirPresupuesto();
+        }
+        if (Interna && Ventana is not null)
+            Workspace.SetTitle(Ventana, Cliente is null ? "Nueva factura" : $"Nueva {Operacion.ToLowerInvariant()} · {Cliente.NombreVisible}");
+        if (firstRender)
+        {
+            Atajos = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Xurlex.HybridUI/js/facturador.js");
+            await Atajos.InvokeVoidAsync("attach", Superficie);
+        }
+        var campo = EnfocarDescripcionAmpliada ? CampoDescripcionAmpliada : AgregadoPendiente?.CampoDescripcion ?? CampoPendiente;
+        EnfocarDescripcionAmpliada = false;
+        AgregadoPendiente = null;
+        CampoPendiente = null;
+        if (campo is { } referencia) await referencia.FocusAsync();
+    }
+
+    private enum FormaVenta { CuentaCorriente, Contado }
+    private FormaVenta Venta = FormaVenta.CuentaCorriente;
+    private bool Contado => Venta == FormaVenta.Contado;
+    private OpcionEconomica[] Medios = [];
+    private CreditoAplicable[] Creditos = [];
+    private int CreditosPagina, CreditosTotal;
+    private bool CargandoCreditos;
+    private readonly List<PagoNuevo> Pagos = [];
+    private decimal FondosNuevos => Contado ? Pagos.Sum(p => p.Importe) : 0;
+    private decimal TotalAnticipos => Contractual + Creditos.Sum(c => c.Importe);
+    private bool CobroValido => Pendiente is not null || (AccionInicial != "anular" || !string.IsNullOrWhiteSpace(MotivoAnulacion)) &&
+        Creditos.All(c => c.Importe >= 0 && c.Importe <= c.Disponible) &&
+        (!Contado || Pagos.All(p => p.Medio > 0 && p.Importe > 0)) &&
+        (Contado ? TotalAnticipos + FondosNuevos == Neto + Impuesto : TotalAnticipos <= Neto + Impuesto);
+
+    private static decimal LeerImporte(string texto) =>
+        decimal.TryParse(texto, System.Globalization.NumberStyles.AllowDecimalPoint,
+            PresupuestosV2Api.Cultura, out var importe) && importe == decimal.Round(importe, 2) ? importe : 0;
+    public sealed class PagoNuevo
+    {
+        public int Medio { get; set; }
+        public string Texto { get; set; } = "";
+        public string? Referencia { get; set; }
+        public decimal Importe => LeerImporte(Texto);
+    }
+    public sealed class CreditoAplicable
+    {
+        internal CreditoAplicable(ReciboFila recibo) => Recibo = recibo;
+        internal ReciboFila Recibo { get; }
+        public string Texto { get; set; } = "";
+        public decimal Disponible => Recibo.Disponible ?? 0;
+        public decimal Importe => LeerImporte(Texto);
+    }
+    private bool PuedeEmitirInterno, PuedeBuscarReceptor;
+    private ClientePresupuesto? Cliente;
+    private Task<ClientePresupuesto[]> BuscarCliente(string q, CancellationToken ct) =>
+        Interna ? Api.BuscarReceptorAsync(q, ct) : Api.BuscarAsync(q, ct);
+    private OpcionEconomica[] Tipos = [];
+    private IvaSimulado[] Alicuotas = [];
+    private readonly List<Renglon> Conceptos = [];
+    private DateOnly Fecha = DateOnly.FromDateTime(DateTime.Today);
+    private int Tipo;
+    private int? Emitida;
+    private string? Error, Observaciones;
+    private bool Guardando, Clasificando;
+    private ClasificacionInterna? Clasificacion;
+    private object? Pendiente;
+    private decimal Neto => Conceptos.Sum(c => Dinero(c.Cantidad * c.Precio));
+    private decimal Impuesto => Conceptos.Sum(c => Dinero(Dinero(c.Cantidad * c.Precio) *
+        (Alicuotas.FirstOrDefault(i => i.Id == c.IvaId)?.Porcentaje ?? 0) / 100));
+    private IEnumerable<(decimal Porcentaje, decimal Importe)> DesgloseIva =>
+        Conceptos.GroupBy(c => Alicuotas.FirstOrDefault(i => i.Id == c.IvaId)?.Porcentaje ?? 0)
+            .Where(g => g.Key > 0)
+            .OrderBy(g => g.Key)
+            .Select(g => (g.Key, g.Sum(c => TotalLinea(c) - Dinero(c.Cantidad * c.Precio))))
+            .Where(g => g.Item2 != 0);
+    private static decimal Dinero(decimal importe) => decimal.Round(importe, 2, MidpointRounding.AwayFromZero);
+    private sealed class Renglon
+    {
+        public ElementReference CampoDescripcion, CampoCantidad;
+        public EntradaDecimalArgentina CampoPrecio = default!;
+        public string Descripcion { get; set; } = "";
+        public string CantidadTexto { get; set; } = "1";
+        public decimal Cantidad => decimal.TryParse(CantidadTexto, System.Globalization.NumberStyles.AllowDecimalPoint,
+            PresupuestosV2Api.Cultura, out var cantidad) ? cantidad : 0;
+        public string PrecioTexto { get; set; } = "";
+        public decimal Precio => decimal.TryParse(PrecioTexto, System.Globalization.NumberStyles.AllowDecimalPoint,
+            PresupuestosV2Api.Cultura, out var importe) && decimal.Round(importe, 2) == importe ? importe : 0;
+        public int IvaId { get; set; }
+        public int OriginalId { get; set; }
+        public bool IvaEditado { get; set; }
+    }
+    private async Task CargarHomologacionInicial(Guid id)
+    {
+        var dato = await Api.OrigenNotaHomologacionAsync(id,Vida.Token);
+        Cliente = dato.Cliente;
+        EmisorId = dato.EmisorId;
+        PuntoSeleccionado = dato.Comprobante.Punto;
+        Operacion = AccionInicial == "Nota de débito" ? "Nota de débito" : "Nota de crédito";
+        Asociado = dato.Comprobante;
+        await ReclasificarAsync();
+        Conceptos.Clear();
+        Conceptos.AddRange(Asociado.Conceptos.Select(c => new Renglon { Descripcion = c.Descripcion,IvaId = c.IvaId,
+            CantidadTexto=c.Cantidad.ToString(PresupuestosV2Api.Cultura),PrecioTexto=c.Precio.ToString(PresupuestosV2Api.Cultura) }));
+        await CargarPuntosArcaAsync();
+        Editado = true;
+    }
+
+    private async Task CargarComprobanteInicial(int id)
+    {
+        var datos = await Api.ComprobanteAsync(id, Vida.Token);
+        if (datos.MonId != "PES" || datos.Conceptos.Length is < 1 or > 100 || datos.Conceptos.Any(c => !Alicuotas.Any(i => i.Id == c.IvaAlicuotaId)))
+            throw new InvalidOperationException("Este comprobante requiere revisar moneda o conceptos antes de reutilizarlo.");
+        var copia = AccionInicial == "duplicar";
+        var cliente = (await Api.ReceptorPorIdAsync(datos.PersonaId, Vida.Token)).SingleOrDefault()
+            ?? throw new InvalidOperationException("El receptor del comprobante ya no está disponible.");
+        Cliente = cliente;
+        EmisorId = Emisores.Any(e => e.Id == datos.UsuarioId) ? datos.UsuarioId : 0;
+        if (!copia)
+        {
+            if (datos.Punto != 0 || datos.TieneAutorizacion || datos.CbteAsocNro.HasValue)
+                throw new InvalidOperationException("Solo se puede iniciar aquí una nota de una factura interna V2.");
+            Operacion = AccionInicial == "Nota de débito" ? "Nota de débito" : "Nota de crédito";
+            await ReclasificarAsync();
+            var pagina = await Api.AsociadosAsync(EmisorId, cliente.Id, false, 1, DateOnly.FromDateTime(datos.Fecha),
+                datos.Numero, datos.Letra, Vida.Token);
+            Asociado = pagina.Items.SingleOrDefault(f => f.InternoId == id)
+                ?? throw new InvalidOperationException("La factura no es elegible para una nota en el circuito V2.");
+            if (AccionInicial == "anular" && Asociado.Renglones is not null)
+                throw new InvalidOperationException("Usá una nota con alcance contractual para ajustar este comprobante.");
+        }
+        else await ReclasificarAsync();
+
+        Conceptos.Clear();
+        var usarCredito = AccionInicial != "anular" && Operacion == "Nota de crédito" && Asociado?.ConceptosCredito is not null;
+        var origenLineas = usarCredito ? Asociado!.ConceptosCredito! :
+            datos.Conceptos.Select(c => new ConceptoAsociado(c.Descripcion,c.Cantidad,c.Precio,c.IvaAlicuotaId)).ToArray();
+        var ids = usarCredito ? Asociado?.RenglonesCredito : Asociado?.Renglones;
+        if (origenLineas.Length == 0) { Conceptos.Add(new()); throw new InvalidOperationException("La factura no tiene saldo acreditable."); }
+        Conceptos.AddRange(origenLineas.Select((c, i) => new Renglon
+        {
+            Descripcion = c.Descripcion, IvaId = c.IvaId, IvaEditado = true, OriginalId = ids?[i] ?? 0,
+            PrecioTexto = c.Precio.ToString(PresupuestosV2Api.Cultura), CantidadTexto = c.Cantidad.ToString(PresupuestosV2Api.Cultura)
+        }));
+        await CargarPuntosArcaAsync();
+        await CargarAnticiposAsync();
+        Editado = true;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            Cliente = ClienteInicial;
+            var actor = (await Autenticacion.GetAuthenticationStateAsync()).User;
+            PuedePresupuestos = Interna && actor.HasClaim("Permiso", "Presupuestos.Ver") && actor.HasClaim("Permiso", "CuentasCorrientes.Ver");
+            PuedeBuscarReceptor = actor.HasClaim("Permiso", "Personas.Ver");
+            if (Ventana is not null)
+            {
+                Ventana.CloseGuard.Busy = () => Guardando || Confirmando;
+                Ventana.CloseGuard.HasChanges = () => Emitida is null && Homologada is null && (Editado || Pendiente is not null || Cliente != ClienteInicial || Contado || Pagos.Count > 0 || TotalAnticipos > 0 ||
+                    !string.IsNullOrWhiteSpace(Observaciones) || Conceptos.Any(c => c.Precio != 0 || !string.IsNullOrWhiteSpace(c.Descripcion)));
+            }
+            if (Interna)
+            {
+                Workspace.CatalogoFiscalModificado += ActualizarCatalogo;
+                await CargarCatalogoAsync(inicial: true);
+                if (actor.HasClaim("Permiso", "Recibos.Ver") && actor.HasClaim("Permiso", "Recibos.Crear") &&
+                    actor.HasClaim("Permiso", "Recibos.Confirmar") && actor.HasClaim("Permiso", "CuentasCorrientes.Editar"))
+                    Medios = (await Api.OpcionesAsync(Vida.Token)).Medios;
+                await CargarAnticiposAsync();
+            }
+            else
+            {
+                Tipos = await Api.TiposSimuladosAsync(Vida.Token);
+                if (Tipos.Length == 0) { Error = "La simulación solo está disponible en la base aislada."; return; }
+                Alicuotas = await Api.IvaSimuladoAsync(Vida.Token);
+            }
+            if (Tipos.Length == 0 || Alicuotas.Length == 0)
+            { Tipos = []; Error = "Completá los tipos y alícuotas del catálogo clásico."; return; }
+            Tipo = Interna ? 0 : Tipos[0].Id;
+            Agregar();
+            if (HomologacionInicial is Guid origen)
+            {
+                try { await CargarHomologacionInicial(origen); }
+                catch (InvalidOperationException ex) { Error = ex.Message; }
+            }
+            else if (ComprobanteInicial is int id)
+            {
+                try { await CargarComprobanteInicial(id); }
+                catch (InvalidOperationException ex) { Error = ex.Message; }
+            }
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { Tipos = []; Error = "No se pudo cargar la configuración de la simulación."; }
+    }
+    private async Task Elegir(ClientePresupuesto cliente)
+    {
+        NombreManual = DomicilioManual = null;
+        CambiarPunto();
+        Cliente = cliente;
+        await ReclasificarAsync();
+        await CargarAnticiposAsync();
+    }
+
+    private async Task CargarAnticiposAsync(int pagina = 1)
+    {
+        if (pagina == 1) { Creditos = []; CreditosTotal = 0; CreditosPagina = 0; }
+        if (!Interna || Cliente is not { } cliente) return;
+        var actor = (await Autenticacion.GetAuthenticationStateAsync()).User;
+        if (!actor.HasClaim("Permiso", "Recibos.Ver") || !actor.HasClaim("Permiso", "CuentasCorrientes.Editar")) return;
+        try
+        {
+            CargandoCreditos = true;
+            var filas = await Api.RecibosAsync(pagina, false, Vida.Token, personaId: cliente.Id, conCredito: true);
+            if (Cliente?.Id != cliente.Id) return;
+            var agregados = filas.Items.Where(r => !Creditos.Any(c => c.Recibo.Id == r.Id));
+            Creditos = [.. Creditos, .. agregados.Select(r => new CreditoAplicable(r))];
+            CreditosPagina = pagina;
+            CreditosTotal = filas.Total;
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { Error = "No se pudieron consultar los anticipos del cliente."; }
+        finally { CargandoCreditos = false; }
+    }
+
+    private async Task CambiarEmisorAsync()
+    {
+        CambiarPunto();
+        PuntoSeleccionado = 0;
+        await ReclasificarAsync();
+        await CargarPuntosArcaAsync();
+    }
+
+    private async Task ReclasificarAsync()
+    {
+        if (!Interna) return;
+        var anterior = Clasificacion;
+        Clasificacion = null;
+        Tipo = 0;
+        Error = null;
+        if (EmisorId <= 0 || Cliente is null) return;
+        Clasificando = true;
+        try
+        {
+            var nueva = await Api.ClasificarInternoAsync(EmisorId, Cliente.Id, Vida.Token, Operacion);
+            // En PV 0 se conserva cualquier alícuota permitida que ya tenga una línea cargada.
+            if (Seleccion is not null && !nueva.DiscriminaIva && Conceptos.Any(c => Alicuotas.Any(a => a.Id == c.IvaId && a.Porcentaje != 0)))
+            {
+                Error = "El IVA del presupuesto no es compatible con este emisor. No se modificaron las partidas.";
+                return;
+            }
+            var aplicarIva = Seleccion is null && (anterior is null || anterior.DiscriminaIva != nueva.DiscriminaIva);
+            bool RequiereCambio(Renglon fila) => fila.IvaId != nueva.IvaPredeterminadoId &&
+                (EsHomologacion || !nueva.DiscriminaIva || fila.Precio == 0 && !fila.IvaEditado);
+            if (aplicarIva && Conceptos.Any(c => c.Precio > 0 && RequiereCambio(c)) &&
+                !await Workspace.ConfirmAsync("Revisar IVA de los conceptos",
+                    "Cambiar el emisor o receptor requiere aplicar la alícuota predeterminada de la nueva clasificación a las líneas actuales.",
+                    "Aplicar y recalcular", origin: Ventana, destructive: false))
+            {
+                Error = "Seleccioná nuevamente emisor y receptor antes de emitir.";
+                return;
+            }
+            if (aplicarIva)
+                foreach (var fila in Conceptos.Where(RequiereCambio)) fila.IvaId = nueva.IvaPredeterminadoId;
+            Clasificacion = nueva;
+            Tipo = nueva.TipoId;
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (InvalidOperationException e) { Error = e.Message; }
+        catch (HttpRequestException) { Error = "No se pudo determinar el tipo de comprobante."; }
+        finally { Clasificando = false; }
+    }
+
+    private decimal TotalLinea(Renglon linea)
+    {
+        var neto = Dinero(linea.Cantidad * linea.Precio);
+        return neto + Dinero(neto * (Alicuotas.FirstOrDefault(i => i.Id == linea.IvaId)?.Porcentaje ?? 0) / 100);
+    }
+
+    private void Agregar() => Conceptos.Add(new Renglon { IvaId = Clasificacion?.IvaPredeterminadoId ?? Alicuotas.FirstOrDefault()?.Id ?? 0 });
+    private Renglon? AgregadoPendiente;
+    private void AgregarConFoco()
+    {
+        if (Conceptos.Count >= 100) return;
+        Agregar();
+        AgregadoPendiente = Conceptos[^1];
+    }
+
+    private void AvanzarLinea(KeyboardEventArgs e, Renglon linea)
+    {
+        if (e.Key != "Enter" || e.AltKey || e.CtrlKey || e.MetaKey || e.ShiftKey) return;
+        var siguiente = Conceptos.IndexOf(linea) + 1;
+        if (siguiente < Conceptos.Count) CampoPendiente = Conceptos[siguiente].CampoDescripcion;
+        else if (AccionInicial != "anular" && Seleccion is null && Asociado?.Renglones is null) AgregarConFoco();
+    }
+
+    private async Task EmitirAsync()
+    {
+        if (Cliente is not { } cliente || Guardando || Confirmando || Clasificando || Operacion != "Factura" && Asociado is null) return;
+        if (Interna && Pendiente is null && (Clasificacion is null ||
+            (EsHomologacion ? !PuedeElegirPunto(PuntoSeleccionado) : !PuedeEmitirInterno || !CobroValido))) return;
+        Error = null;
+        if (Interna && !EsHomologacion && Pendiente is null)
+        {
+            Confirmando = true;
+            try
+            {
+                var detalle = $"{Operacion} interna · PV 0 · {cliente.NombreVisible}\n" +
+                    (Asociado is null ? "" : $"Factura asociada 0000-{Asociado.Numero:D8}\n") +
+                    $"Total {PresupuestosV2Api.Importe(Neto + Impuesto)}\n" + (Asociado?.Renglones is null ? "" : EfectoNota + "\n") +
+                    (Operacion == "Nota de crédito" ? "Se acreditará en cuenta sin devolver dinero." :
+                        $"Anticipos {PresupuestosV2Api.Importe(TotalAnticipos)} · Fondos nuevos {PresupuestosV2Api.Importe(FondosNuevos)} · Saldo {PresupuestosV2Api.Importe(Neto + Impuesto - TotalAnticipos - FondosNuevos)}");
+                if (!await Workspace.ConfirmAsync("Confirmar comprobante interno", "Se registrarán los movimientos económicos indicados.",
+                        "Confirmar emisión", origin: Ventana, detail: detalle, destructive: false)) return;
+            }
+            finally { Confirmando = false; }
+        }
+        if (EsHomologacion && Pendiente is null)
+        {
+            if (FechaArgentina != default && Fecha != FechaArgentina)
+            { Error = $"Usá la fecha actual argentina ({FechaArgentina:dd/MM/yyyy})."; await CampoFecha.FocusAsync(); return; }
+            if (ConceptoFiscal != 1)
+            {
+                if (ServicioDesde is null)
+                { Error = "Ingresá Servicios desde."; PeriodoAbierto = true; CampoPendiente = CampoDesde; return; }
+                if (ServicioHasta is null || ServicioHasta < ServicioDesde)
+                { Error = "Ingresá Servicios hasta, igual o posterior a Servicios desde."; PeriodoAbierto = true; CampoPendiente = CampoHasta; return; }
+                if (VencimientoPago is null || VencimientoPago < Fecha)
+                { Error = "Ingresá un vencimiento igual o posterior a la emisión."; PeriodoAbierto = true; CampoPendiente = CampoVencimiento; return; }
+            }
+            foreach (var item in Conceptos)
+            {
+                if (string.IsNullOrWhiteSpace(item.Descripcion))
+                { Error = "Ingresá la descripción del concepto."; await item.CampoDescripcion.FocusAsync(); return; }
+                if (item.Cantidad is <= 0 or > 100000 || decimal.Round(item.Cantidad, Seleccion is not null || Asociado?.Renglones is not null ? 12 : 2) != item.Cantidad)
+                { Error = "Revisá la cantidad del concepto (positiva y con hasta dos decimales)."; await item.CampoCantidad.FocusAsync(); return; }
+                if (item.Precio is <= 0 or > 1000000000)
+                { Error = "Ingresá el precio neto, usando coma decimal y hasta dos decimales."; await item.CampoPrecio.FocusAsync(); return; }
+            }
+            var emisor = Emisores.FirstOrDefault(e => e.Id == EmisorId);
+            var tipo = $"{Operacion} {Clasificacion?.Letra}";
+            var concepto = ConceptoFiscal == 1 ? "Productos" : ConceptoFiscal == 2 ? "Servicios" : "Productos y servicios";
+            Confirmando = true;
+            try
+            {
+                var detalle = $"Emisor: {emisor?.Nombre}\nReceptor: {(string.IsNullOrWhiteSpace(NombreManual) ? cliente.NombreVisible : NombreManual)}\n" +
+                    $"Comprobante: {tipo} · PV {PuntoSeleccionado:D4}\nPróximo estimado: {SerieVigente?.ProximoNumero?.ToString() ?? "se consultará al confirmar"}\n" +
+                    (Asociado is null ? "" : $"Factura asociada {Asociado.Punto:D4}-{Asociado.Numero:D8}\n") +
+                    $"Emisión: {Fecha:dd/MM/yyyy} · {concepto} · {(Contado ? "Contado" : "Cuenta corriente")}\n" +
+                    $"Neto {PresupuestosV2Api.Importe(Neto)} · IVA {PresupuestosV2Api.Importe(Impuesto)} · Total {PresupuestosV2Api.Importe(Neto + Impuesto)}";
+                if (!await Workspace.ConfirmAsync("Confirmar solicitud de CAE de prueba",
+                    "Se enviará el comprobante a ARCA en homologación, sin validez fiscal.",
+                    "Confirmar y solicitar CAE", origin: Ventana, detail: detalle, destructive: false)) return;
+            }
+            finally { Confirmando = false; }
+        }
+        Guardando = true;
+        Error = null;
+        if (Pendiente is null)
+        {
+            var documento = new { Clave = Guid.NewGuid(), PersonaId = cliente.Id, TipoComprobanteId = Tipo, Fecha, Observaciones, Concepto = Interna ? (int?)ConceptoFiscal : null,
+                Origen = Seleccion is null ? null : new { PresupuestoId = Seleccion.Ficha.Id, Seleccion.Ficha.Revision, Seleccion.Partidas, AceptaRegistrado = Seleccion.Ficha.Actualizacion == "Cotización desactualizada" },
+                Ajuste = Asociado is null ? null : new { Operacion, Asociado.InternoId, Asociado.HomologacionId,
+                    Modo = AccionInicial == "anular" ? "Anular" : Asociado.Renglones is null ? null : ModoNota,
+                    Motivo = AccionInicial == "anular" ? MotivoAnulacion?.Trim() : null,
+                    Renglones = Asociado.Renglones is null ? null : Conceptos.Select(c => c.OriginalId).ToArray() },
+                Cobro = Interna && !EsHomologacion && (Contado || TotalAnticipos > 0) ? new
+                {
+                    Contado,
+                    Pagos = Contado ? Pagos.Select(p => new { MedioPagoId = p.Medio, CajaId = 0, p.Importe, p.Referencia }).ToArray() : [],
+                    Anticipos = Creditos.Where(c => c.Importe > 0).Select(c => new { ReciboId = c.Recibo.Id, c.Importe }).ToArray()
+                } : null,
+                Conceptos = Conceptos.Select(c => new { c.Descripcion, c.Cantidad, c.Precio, c.IvaId }).ToArray() };
+            Pendiente = EsHomologacion ? (object)new { EmisorId, PuntoVenta = PuntoSeleccionado, Confirmada = true,
+                Documento = documento, Contado, ReceptorManual = string.IsNullOrWhiteSpace(NombreManual) && string.IsNullOrWhiteSpace(DomicilioManual)
+                    ? null : new { Nombre = NombreManual, Domicilio = DomicilioManual }, ServicioDesde = ConceptoFiscal == 1 ? null : ServicioDesde,
+                ServicioHasta = ConceptoFiscal == 1 ? null : ServicioHasta, VencimientoPago = ConceptoFiscal == 1 ? null : VencimientoPago } : Interna ? new { EmisorId, Documento = documento } : documento;
+        }
+        try
+        {
+            if (EsHomologacion)
+            {
+                var r = await Api.EmitirHomologacionAsync(Pendiente, Vida.Token);
+                Error = r.Error;
+                if (r.Estado is not (null or "Rechazado"))
+                {
+                    Homologada = r;
+                    Workspace.PublicarCambioHomologacion();
+                }
+                else Pendiente = null;
+            }
+            else
+            {
+                Emitida = Interna ? await Api.EmitirInternoAsync(Pendiente, Vida.Token) : await Api.EmitirDirectaAsync(Pendiente, Vida.Token);
+                Workspace.PublicarCambioEconomico();
+            }
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (InvalidOperationException ex) { Error = ex.Message; Pendiente = null; }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
+        { Error = "No se confirmó la respuesta. Reintentá la misma operación."; }
+        finally { Guardando = false; }
+    }
+    private async Task CancelarAsync()
+    {
+        if (Ventana is not { } ventana || Guardando || Confirmando) return;
+        if (ventana.CloseGuard.HasChanges?.Invoke() == true &&
+            !await Workspace.ConfirmAsync("Cerrar comprobante", "Se descartarán los cambios del formulario.",
+                "Descartar", origin: ventana)) return;
+        Workspace.Remove(ventana);
+    }
+
+    private async Task CargarCatalogoAsync(bool inicial = false)
+    {
+        var opciones = await Api.OpcionesFacturacionAsync(Vida.Token);
+        Puntos = opciones.Puntos;
+        FechaArgentina = opciones.FechaLocal;
+        if (inicial && FechaArgentina != default) Fecha = FechaArgentina;
+        PuedeEmitirInterno = opciones.Desarrollo && Puntos.Count(p => p.Numero == 0) == 1;
+        Emisores = opciones.Emisores;
+        Alicuotas = opciones.Alicuotas;
+        Tipos = opciones.Tipos.Select(t => new OpcionEconomica(t.Id, t.Nombre)).ToArray();
+    }
+
+    private void ActualizarCatalogo() => _ = InvokeAsync(async () =>
+    {
+        if (Vida.IsCancellationRequested || Pendiente is not null || Emitida.HasValue) return;
+        try { await CargarCatalogoAsync(); await CargarPuntosArcaAsync(); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { Error = "No se pudo actualizar el catálogo fiscal."; }
+        if (!Vida.IsCancellationRequested) StateHasChanged();
+    });
+    public async ValueTask DisposeAsync()
+    {
+        Workspace.CatalogoFiscalModificado -= ActualizarCatalogo;
+        Vida.Cancel();
+        Vida.Dispose();
+        if (Atajos is null) return;
+        try
+        {
+            await Atajos.InvokeVoidAsync("detach", Superficie);
+            await Atajos.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+    }
+}

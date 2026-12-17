@@ -1,4 +1,5 @@
-﻿@*
+@using Microsoft.AspNetCore.Components.Routing
+@*
 @inject IJSRuntime JS
 @using IurixBlazor.Services.Windowing;
 @using IurixBlazor.Pages
@@ -86,9 +87,10 @@
 @using Microsoft.AspNetCore.Components.Authorization
 
 <CascadingAuthenticationState>
-    <Router AppAssembly="@typeof(App).Assembly">
+    <Xurlex.HybridUI.Workspace.AutorizacionActiva />
+    <Router OnNavigateAsync="RecuperarRuta"  AppAssembly="@typeof(App).Assembly" AdditionalAssemblies="@(new[] { typeof(Personas).Assembly })">
         <Found Context="routeData">
-            <ErrorBoundary>
+            <ErrorBoundary @ref="LimiteRuta"><ChildContent>
                 @* 👇 Cambiamos RouteView por AuthorizeRouteView *@
                 <AuthorizeRouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)">
                     <NotAuthorized>
@@ -96,9 +98,16 @@
                         <NotAuthorizedMessage />
                     </NotAuthorized>
                 </AuthorizeRouteView>
-            </ErrorBoundary>
+            </ChildContent>
+                <ErrorContent>
+                    <LayoutView Layout="@typeof(IurixBlazor.Shared.AdminLayout)">
+                        <div class="alert alert-danger m-2" role="alert">
+                            No se pudo abrir esta pantalla. Usá el menú para continuar en otro módulo.
+                        </div>
+                    </LayoutView>
+                </ErrorContent></ErrorBoundary>
 
-            <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+            <FocusOnNavigate RouteData="@routeData" Selector=".trabajo-centro" />
         </Found>
 
         <NotFound>
@@ -114,3 +123,12 @@
 
 
 @code { }
+
+@code {
+    private ErrorBoundary? LimiteRuta;
+    private Task RecuperarRuta(NavigationContext contexto)
+    {
+        LimiteRuta?.Recover();
+        return Task.CompletedTask;
+    }
+}

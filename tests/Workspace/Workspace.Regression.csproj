@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Xurlex.HybridUI/Xurlex.HybridUI.csproj" />
+    <Compile Include="../../../../ApiBackend/iurixGo.API/iurixGo.API/Services/AfipConstanciaSoap.cs" />
+    <Compile Include="../../../../ApiBackend/iurixGo.API/iurixGo.API/Models/Dtos/DatosAfipDto.cs" />
+  </ItemGroup>
+</Project>

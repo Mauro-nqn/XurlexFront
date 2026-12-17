@@ -1,0 +1,18 @@
+@namespace Xurlex.HybridUI.Workspace
+
+<input @ref="Campo" class="@Clase" aria-label="@Etiqueta" inputmode="decimal" maxlength="@Maximo" readonly="@SoloLectura"
+       @bind:get="Texto" @bind:set="CambiarTexto" @bind:event="oninput" @onkeydown="AlPulsar" />
+
+@code {
+    [Parameter] public string Texto { get; set; } = "";
+    [Parameter] public EventCallback<string> TextoChanged { get; set; }
+    [Parameter] public string? Etiqueta { get; set; }
+    [Parameter] public string Clase { get; set; } = "form-control form-control-sm";
+    [Parameter] public int Maximo { get; set; } = 30;
+    [Parameter] public bool SoloLectura { get; set; }
+    [Parameter] public EventCallback<KeyboardEventArgs> AlPulsar { get; set; }
+
+    private ElementReference Campo;
+    public ValueTask FocusAsync() => Campo.FocusAsync();
+    private Task CambiarTexto(string texto) => TextoChanged.InvokeAsync(texto);
+}

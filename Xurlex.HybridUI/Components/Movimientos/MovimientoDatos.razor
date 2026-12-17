@@ -1,0 +1,16 @@
+@namespace IurixBlazor.Components.Movimientos
+<div class="movement-fields">
+    <label for="@($"{Prefix}-titulo")">Título</label>
+    <InputText id="@($"{Prefix}-titulo")" class="form-control form-control-sm" @bind-Value="Modelo.Titulo" />
+    <label for="@($"{Prefix}-fecha")">Fecha y hora</label>
+    <InputDateTime id="@($"{Prefix}-fecha")" class="form-control form-control-sm" @bind-Value="Modelo.Fecha" />
+    <label for="@($"{Prefix}-detalle")">Detalle</label>
+    <InputTextArea id="@($"{Prefix}-detalle")" class="form-control form-control-sm" @bind-Value="Modelo.Detalle" rows="3" />
+    <label for="@($"{Prefix}-descripcion")">Descripción manual</label>
+    <InputTextArea id="@($"{Prefix}-descripcion")" class="form-control form-control-sm" @bind-Value="Modelo.DescripcionManual" rows="2" />
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CrearMovimientoDto Modelo { get; set; } = default!;
+    private string Prefix { get; } = $"mov-{Guid.NewGuid():N}";
+}

@@ -1,0 +1,166 @@
+@namespace Xurlex.HybridUI.Roles
+
+<div class="matriz-busqueda">
+    <input class="form-control form-control-sm" type="search" placeholder="Buscar permisos" aria-label="Buscar permisos"
+           @bind="Busqueda" @bind:event="oninput" />
+    @if (Modo == ModoMatrizPermisos.Usuario)
+    {
+        <label><input type="checkbox" @bind="SoloExcepciones" /> Solo excepciones</label>
+    }
+    <small>@Filas.Count(f => f.Efectivo) de @Filas.Count efectivos</small>
+</div>
+<div class="matriz-scroll" tabindex="0" aria-label="Matriz de permisos">
+    @if (!Visibles.Any())
+    {
+        <p class="small text-muted">No hay permisos que coincidan con el filtro.</p>
+    }
+    @if (Modo == ModoMatrizPermisos.Rol)
+    {
+        <table class="matriz-tabla">
+            <thead><tr><th scope="col">Módulo</th>
+                @foreach (var accion in Basicas) { <th scope="col">@accion</th> }
+            </tr></thead>
+            <tbody>
+            @foreach (var grupo in Grupos)
+            {
+                <tr class="matriz-grupo"><th colspan="5" scope="rowgroup">@grupo.Key</th></tr>
+                @foreach (var modulo in grupo.GroupBy(f => f.Permiso.Modulo))
+                {
+                    var editables = modulo.Where(f => f.Modificable).ToArray();
+                    var especiales = modulo.Where(f => !Basicas.Contains(f.Permiso.Accion)).ToArray();
+                    <tr>
+                        <th scope="row">
+                            @NombreModulo(modulo.Key)
+                            @if (!SoloLectura && editables.Length > 0)
+                            {
+                                var quitar = editables.All(f => f.Concedido);
+                                <button type="button" class="btn btn-link btn-sm p-0 d-block" title="Aplicar a los permisos visibles y modificables"
+                                        @onclick="() => CambiarGrupo.InvokeAsync((editables.Select(f => f.Permiso.Codigo).ToArray(), !quitar))">
+                                    @(quitar ? "Quitar grupo" : "Seleccionar grupo")
+                                </button>
+                            }
+                        </th>
+                        @foreach (var accion in Basicas)
+                        {
+                            var fila = modulo.FirstOrDefault(f => f.Permiso.Accion == accion);
+                            var existe = Filas.Any(f => f.Permiso.Modulo == modulo.Key && f.Permiso.Accion == accion);
+                            <td>@if (fila is null && !existe) { <span title="No aplicable" aria-label="No aplicable">—</span> }
+                                else if (fila is null) { <span title="Fuera del filtro" aria-label="Fuera del filtro">·</span> }
+                                else { @Casilla(fila) }
+                            </td>
+                        }
+                    </tr>
+                    @if (especiales.Length > 0)
+                    {
+                        <tr class="especiales"><td colspan="5">
+                            <small>Acciones especiales</small>
+                            @foreach (var fila in especiales)
+                            {
+                                <span class="especial">@Casilla(fila)<span>@NombrePermiso(fila)</span></span>
+                            }
+                        </td></tr>
+                    }
+                }
+            }
+            </tbody>
+        </table>
+    }
+    else
+    {
+        <table class="matriz-tabla matriz-individual">
+            <thead><tr><th scope="col">Permiso</th><th scope="col">Rol base</th>
+                <th scope="col">Personalización</th><th scope="col">Efectivo</th></tr></thead>
+            @foreach (var grupo in Grupos)
+            {
+                <tbody>
+                    <tr class="matriz-grupo"><th colspan="4" scope="rowgroup">@grupo.Key</th></tr>
+                    @foreach (var modulo in grupo.GroupBy(f => f.Permiso.Modulo))
+                    {
+                        <tr class="matriz-modulo"><th colspan="4">@NombreModulo(modulo.Key)</th></tr>
+                        @foreach (var fila in modulo)
+                        {
+                            var personalizada = fila.Excepcion != ExcepcionPermiso.Heredar;
+                            <tr class="@(personalizada ? "personalizada" : null)" @key="fila.Permiso.Codigo">
+                                <th scope="row" title="@Motivo(fila)">@NombrePermiso(fila) @Marcas(fila)</th>
+                                <td>@Estado(fila.Concedido)</td>
+                                <td>
+                                    <div class="personalizacion">
+                                        <select class="form-select form-select-sm" value="@fila.Excepcion" title="@Motivo(fila)"
+                                                aria-label="@fila.Permiso.Codigo" disabled="@(SoloLectura || !fila.Modificable)"
+                                                @onchange="e => Elegir(fila, e.Value)">
+                                            @foreach (var estado in Enum.GetValues<ExcepcionPermiso>()) { <option value="@estado">@estado</option> }
+                                        </select>
+                                        @if (personalizada && !SoloLectura && fila.Modificable)
+                                        {
+                                            <button type="button" class="btn btn-link btn-sm p-0"
+                                                    @onclick="() => CambiarExcepcion.InvokeAsync((fila.Permiso.Codigo, ExcepcionPermiso.Heredar))">Restablecer</button>
+                                        }
+                                    </div>
+                                </td>
+                                <td>@Estado(fila.Efectivo) @if (personalizada) { <small>Excepción</small> }</td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            }
+        </table>
+    }
+</div>
+<small class="matriz-leyenda">R: reservado · candado: bloqueado. Consultá el motivo sobre el indicador.</small>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<FilaPermiso> Filas { get; set; } = [];
+    [Parameter] public ModoMatrizPermisos Modo { get; set; }
+    [Parameter] public bool SoloLectura { get; set; }
+    [Parameter] public EventCallback<(string Codigo, bool Concedido)> CambiarRol { get; set; }
+    [Parameter] public EventCallback<(string[] Codigos, bool Concedido)> CambiarGrupo { get; set; }
+    [Parameter] public EventCallback<(string Codigo, ExcepcionPermiso Excepcion)> CambiarExcepcion { get; set; }
+
+    private static readonly string[] Basicas = ["Ver", "Crear", "Editar", "Eliminar"];
+    private static readonly string[] OrdenGrupos = ["Gestión jurídica", "Gestión económica", "Parámetros", "Administración y seguridad"];
+    private string Busqueda = "";
+    private bool SoloExcepciones;
+    private IEnumerable<FilaPermiso> Visibles => Filas.Where(f =>
+        (Modo != ModoMatrizPermisos.Usuario || !SoloExcepciones || f.Excepcion != ExcepcionPermiso.Heredar) &&
+        new[] { f.Permiso.Codigo, NombreModulo(f.Permiso.Modulo), NombrePermiso(f) }.Any(t =>
+            System.Globalization.CultureInfo.CurrentCulture.CompareInfo.IndexOf(t, Busqueda.Trim(),
+                System.Globalization.CompareOptions.IgnoreCase | System.Globalization.CompareOptions.IgnoreNonSpace) >= 0));
+    private IEnumerable<IGrouping<string, FilaPermiso>> Grupos =>
+        Visibles.GroupBy(f => Grupo(f.Permiso.Modulo)).OrderBy(g => Array.IndexOf(OrdenGrupos, g.Key));
+
+    private RenderFragment Casilla(FilaPermiso fila) => @<span class="casilla" title="@Motivo(fila)">
+        <input type="checkbox" class="form-check-input" checked="@fila.Concedido" aria-label="@fila.Permiso.Codigo"
+               disabled="@(SoloLectura || !fila.Modificable)"
+               @onchange="e => CambiarRol.InvokeAsync((fila.Permiso.Codigo, e.Value is true))" />
+        @Marcas(fila)
+    </span>;
+    private RenderFragment Marcas(FilaPermiso fila) => @<span class="marcas">
+        @if (fila.Permiso.Reservado) { <span tabindex="0" title="Permiso reservado: requiere facultades especiales para delegarlo.">Reservado</span> }
+        @if (fila.Bloqueo is not null)
+        {
+            <span title="@fila.Bloqueo" aria-label="@fila.Bloqueo" tabindex="0">🔒</span>
+        }
+    </span>;
+
+    private static RenderFragment Estado(bool concedido) => @<span class="estado-permiso" role="img"
+        aria-label="@(concedido ? "Concedido" : "No concedido")" title="@(concedido ? "Concedido" : "No concedido")">@(concedido ? "✓" : "—")</span>;
+
+    private static string Motivo(FilaPermiso f) => f.Bloqueo ?? f.Permiso.Codigo;
+    private static string NombrePermiso(FilaPermiso f) => f.Permiso.Codigo switch
+    {
+        "Recibos.Anular" => "Anular recibos",
+        "Recibos.Reversa" => "Reversa de recibos",
+        _ => Basicas.Contains(f.Permiso.Accion) ? f.Permiso.Accion : f.Permiso.Descripcion
+    };
+    private static string NombreModulo(string modulo) => ImpactoPermisos.NombreModulo(modulo);
+    private static string Grupo(string modulo) => modulo switch
+    {
+        "Seguridad" or "Roles" or "Usuarios" => "Administración y seguridad",
+        "CuentasCorrientes" or "Cuentas Corrientes" or "Facturas" or "Recibos" or "Presupuestos" or "Ajustes variables" => "Gestión económica",
+        "CaracteresIntervencion" or "ClasificacionPersonas" or "Domicilios" => "Parámetros",
+        _ => "Gestión jurídica"
+    };
+    private Task Elegir(FilaPermiso fila, object? valor) =>
+        Enum.TryParse<ExcepcionPermiso>(valor?.ToString(), out var estado)
+            ? CambiarExcepcion.InvokeAsync((fila.Permiso.Codigo, estado)) : Task.CompletedTask;
+}

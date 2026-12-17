@@ -1,4 +1,5 @@
 ﻿@page "/admin/roles"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Policy = "Roles.Ver")]
 @using IurixBlazor.Services
 @using IurixBlazor.Shared.Dtos
 @inject RolService RolService

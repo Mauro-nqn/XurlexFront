@@ -1,0 +1,317 @@
+@namespace Xurlex.HybridUI.Presupuestos
+@using Xurlex.HybridUI.Economia
+@using IurixBlazor.Services.Http
+@using IurixBlazor.Shared.Enums
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@inject IJSRuntime JS
+@implements IDisposable
+
+<section class="documento">
+    <header class="documento-cabecera">
+        <div><h1>Presupuestos</h1><span>@Datos.Total registros</span></div>
+        <PermisoView Permiso="@PresupuestosV2Api.Crear">
+            <button type="button" class="btn btn-sm btn-primary" @onclick="() => PresupuestosV2Route.AbrirAlta(Workspace)">
+                <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Nuevo presupuesto
+            </button>
+        </PermisoView>
+    </header>
+    <form class="documento-filtros" @onsubmit="BuscarAsync" @onsubmit:preventDefault>
+        <label>Buscar <input class="form-control form-control-sm" placeholder="Número, nombre, cliente, DNI/CUIT o gestión" maxlength="200" @bind="Texto" /></label>
+        <label>Estado
+            <select class="form-select form-select-sm" @bind="Estado">
+                <option value="">Todos</option>
+                @foreach (var item in Enum.GetValues<EstadoPresupuesto>().Where(x => x != EstadoPresupuesto.Asignado))
+                {
+                    <option value="@item">@PresupuestosV2Api.EstadoVisible(item)</option>
+                }
+            </select>
+        </label>
+        <label>Desde <input class="form-control form-control-sm" type="date" @bind="Desde" /></label>
+        <label>Hasta <input class="form-control form-control-sm" type="date" @bind="Hasta" /></label>
+        <button class="btn btn-sm btn-outline-primary" type="submit" disabled="@Cargando">Buscar</button>
+        <button class="btn btn-sm btn-outline-secondary" type="button" disabled="@Cargando" @onclick="LimpiarAsync">Limpiar filtros</button>
+        <details class="filtros-avanzados">
+            <summary>Filtros avanzados @if (CantidadFiltros > 0) { <span class="badge text-bg-light border">@CantidadFiltros activos</span> }</summary>
+            <div class="filtros-panel">
+                <label>Ajuste
+                    <select class="form-select form-select-sm" @bind="Ajuste">
+                        <option value="">Todos</option><option value="0">Sin ajuste</option><option value="-1">Con ajuste</option>
+                        @foreach (var ajuste in Catalogo?.Ajustes ?? []) { <option value="@ajuste.Id">@ajuste.Nombre</option> }
+                    </select>
+                </label>
+                <label>Condición de actualización
+                    <select class="form-select form-select-sm" @bind="Actualizacion">
+                        <option value="">Todas</option>
+                        @foreach (var condicion in Enum.GetValues<EstadoActualizacion>())
+                        { <option value="@condicion">@PresupuestosV2Api.ActualizacionVisible(condicion)</option> }
+                    </select>
+                </label>
+                <label>Distribución
+                    <select class="form-select form-select-sm" @bind="Distribucion">
+                        <option value="">Todas</option><option value="0">Sin distribución</option><option value="-1">Con distribución</option>
+                        @foreach (var d in Catalogo?.Distribuciones ?? []) { <option value="@d.Id">@d.Nombre</option> }
+                    </select>
+                </label>
+                <label>Envío
+                    <select class="form-select form-select-sm" @bind="Envio">
+                        <option value="">Todos</option><option value="true">Enviados</option><option value="false">No enviados</option>
+                    </select>
+                </label>
+                @if (Catalogo?.PuedeGestiones == true)
+                {
+                    <label>Gestión
+                        <select class="form-select form-select-sm" @bind="ModoGestion">
+                            <option value="">Todas</option><option value="0">Sin vincular</option><option value="-1">Vinculadas</option>
+                            <option value="id">Número de gestión</option>
+                        </select>
+                    </label>
+                    @if (ModoGestion == "id")
+                    {
+                        <label>Número de gestión <input class="form-control form-control-sm" type="number" min="1" @bind="GestionId" /></label>
+                    }
+                }
+                <button class="btn btn-sm btn-outline-primary" type="submit" disabled="@Cargando">Aplicar filtros</button>
+            </div>
+        </details>
+    </form>
+    <div class="documento-cuerpo">
+        @if (Error is not null) { <p class="alert alert-warning" role="alert">@Error</p> }
+        @if (Cargando) { <p class="px-2" role="status">Cargando presupuestos…</p> }
+        else if (Datos.Items.Length == 0 && Error is null) { <p class="px-2">No hay presupuestos para los filtros seleccionados.</p> }
+        @if (Datos.Items.Length > 0)
+        {
+            <table class="table table-sm align-middle">
+                <thead>
+                    <tr>
+                        <th scope="col">Número / nombre</th><th scope="col">Fecha</th><th scope="col">Cliente</th>
+                        <th scope="col">Gestión</th><th scope="col" class="text-end">Importe</th><th scope="col">Ajuste</th>
+                        <th scope="col">Distribución</th><th scope="col">Estado</th><th scope="col">Envío</th><th scope="col">Acciones</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var p in Datos.Items)
+                    {
+                        <tr @key="p.Id" class="@(SeleccionId == p.Id ? "table-active" : "")"
+                            @onclick="() => SeleccionId = p.Id" @ondblclick="() => PresupuestosV2Route.AbrirFicha(Workspace, p.Id)">
+                            <th scope="row">
+                                <button type="button" class="btn btn-sm btn-link p-0" aria-pressed="@(SeleccionId == p.Id ? "true" : "false")" @onclick="() => SeleccionId = p.Id">#@p.Id</button> <span class="fw-normal">@p.Nombre</span>
+                            </th>
+                            <td>@p.Fecha.ToString("dd/MM/yyyy")</td><td>@p.Cliente</td>
+                            <td>@if (p.GestionId is { } g) { <span title="Gestión vinculada"><i class="bi bi-link-45deg" aria-hidden="true"></i> #@g @p.GestionReferencia</span> } else { <span>—</span> }</td>
+                            <td class="text-end text-nowrap">@PresupuestosV2Api.Importe(p.Total)</td>
+                            <td>
+                                @if (p.AjusteMixto || p.Ajustes is { Length: > 0 })
+                                {
+                                    <span class="indicador" title="@(p.AjusteMixto ? $"Variables de ajuste: {string.Join(", ", p.Ajustes ?? [])}" : "Variable de ajuste")">
+                                        <i class="bi bi-graph-up" aria-hidden="true"></i> @(p.AjusteMixto ? "Mixto" : string.Join(", ", p.Ajustes ?? []))
+                                    </span>
+                                    @if (!p.AjusteMixto && p.ReferenciasHistoricas)
+                                    { <span title="Una misma variable con distintos valores históricos por concepto" aria-label="Referencias históricas diferentes"><i class="bi bi-clock-history" aria-hidden="true"></i></span> }
+                                    @if (p.AjusteParcial)
+                                    { <small class="d-block text-secondary">Incluye conceptos sin ajuste</small> }
+                                }
+                                <small class="d-block text-secondary">@PresupuestosV2Api.ActualizacionVisible(p.Actualizacion)</small>
+                            </td>
+                            <td>
+                                @if (!string.IsNullOrWhiteSpace(p.Distribucion))
+                                {
+                                    <span class="indicador" title="@p.Distribucion"><i class="bi bi-diagram-3" aria-hidden="true"></i> Asociada</span>
+                                }
+                                else { <span class="sin-indicador">—</span> }
+                            </td>
+                            <td><span class="badge @ClaseEstado(p.Estado)">@PresupuestosV2Api.EstadoVisible(p.Estado)</span></td>
+                            <td class="text-nowrap">@if (p.Enviado) { <span class="indicador" title="@($"Enviado {PresupuestosV2Api.FechaEnvioVisible(p.FechaEnvio)} {p.Medio}")"><i class="bi bi-send-check" aria-hidden="true"></i> Enviado</span> } else { <span>—</span> }</td>
+                            <td class="acciones-celda" @onclick:stopPropagation @ondblclick:stopPropagation @onpointerdown:stopPropagation @onfocusin:stopPropagation>
+                                <div class="acciones-fila">
+                                    <button type="button" class="btn btn-sm btn-outline-primary" title="Ver" aria-label="Ver presupuesto #@p.Id"
+                                            @onclick="() => PresupuestosV2Route.AbrirFicha(Workspace, p.Id)"><i class="bi bi-card-text" aria-hidden="true"></i></button>
+                                    @if (p.Estado is EstadoPresupuesto.Aprobado or EstadoPresupuesto.FacturadoParcial)
+                                    {
+                                        <PermisoView Permiso="Facturas.Ver"><PermisoView Permiso="Facturas.Crear"><PermisoView Permiso="CuentasCorrientes.Ver">
+                                            <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => FacturacionV2Route.Nueva(Workspace, presupuestoId: p.Id)">Facturar</button>
+                                        </PermisoView></PermisoView></PermisoView>
+                                    }
+                                    <PermisoView Permiso="@PresupuestosV2Api.Editar">
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" title="Ver operaciones de edición"
+                                                aria-label="Editar presupuesto #@p.Id"
+                                                @onclick="() => PresupuestosV2Route.AbrirAccion(Workspace, p.Id, true)"><i class="bi bi-pencil" aria-hidden="true"></i></button>
+                                    </PermisoView>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" title="Más acciones" aria-label="Más acciones del presupuesto #@p.Id"
+                                            aria-expanded="@(MenuId == p.Id ? "true" : "false")" @onclick="() => MenuId = MenuId == p.Id ? null : p.Id"><i class="bi bi-three-dots" aria-hidden="true"></i></button>
+                                </div>
+                            </td>
+                        </tr>
+                        @if (MenuId == p.Id)
+                        {
+                            <tr class="acciones-detalle">
+                                <td colspan="10">
+                                    <div class="acciones-fila" role="group" aria-label="Acciones adicionales del presupuesto #@p.Id">
+                                        <PermisoView Permiso="@PresupuestosV2Api.Crear">
+                                            @if (p.PuedeDuplicar) { <button class="btn btn-sm btn-outline-secondary" @onclick="() => PresupuestosV2Route.AbrirAlta(Workspace, p.Id)">Duplicar</button> }
+                                        </PermisoView>
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => PresupuestosV2Route.AbrirAccion(Workspace, p.Id, false)">Ver PDF</button>
+                                        <button class="btn btn-sm btn-outline-secondary" disabled="@Descargando" @onclick="() => DescargarAsync(p.Id)">Descargar PDF</button>
+                                        <PermisoView Permiso="@PresupuestosV2Api.Enviar">
+                                            @if (p.Estado != EstadoPresupuesto.Cancelado) { <button class="btn btn-sm btn-outline-primary" @onclick="() => PresupuestosV2Route.AbrirCorreo(Workspace, p.Id)">Enviar</button> }
+                                        </PermisoView>
+                                        <PermisoView Permiso="@PresupuestosV2Api.Eliminar">
+                                            @if (p.PuedeEliminar) { <button class="btn btn-sm btn-outline-danger" disabled="@Eliminando" @onclick="() => EliminarAsync(p)">Eliminar</button> }
+                                        </PermisoView>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+    <footer class="documento-pie">
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Cargando || Pagina <= 1)" @onclick="() => CargarAsync(Pagina - 1)">Anterior</button>
+        <span>Página @Pagina de @Paginas</span>
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Cargando || Pagina >= Paginas)" @onclick="() => CargarAsync(Pagina + 1)">Siguiente</button>
+    </footer>
+</section>
+
+@code {
+    [Parameter] public Guid Refresco { get; set; }
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private readonly CancellationTokenSource Vida = new();
+    private PresupuestoPagina Datos = new([], 0);
+    private FiltrosPresupuestos Filtros = new("", null, null, null);
+    private string Texto = "";
+    private EstadoPresupuesto? Estado;
+    private DateOnly? Desde, Hasta;
+    private string? Error;
+    private bool Cargando;
+    private bool Eliminando;
+    private CatalogoFiltrosPresupuestos? Catalogo;
+    private EstadoActualizacion? Actualizacion;
+    private int? Ajuste, Distribucion, GestionId;
+    private string? Envio, ModoGestion;
+    private int CantidadFiltros => new bool[] { !string.IsNullOrWhiteSpace(Filtros.Texto), Filtros.Estado.HasValue,
+        Filtros.Desde.HasValue, Filtros.Hasta.HasValue, Filtros.Ajuste.HasValue, Filtros.Distribucion.HasValue,
+        Filtros.Enviado.HasValue, Filtros.Gestion.HasValue, Filtros.Actualizacion.HasValue }.Count(x => x);
+    private int? SeleccionId;
+    private int? MenuId;
+    private bool Descargando;
+
+    private async Task DescargarAsync(int id)
+    {
+        if (Descargando) return;
+        Descargando = true;
+        Error = null;
+        try
+        {
+            var documento = await new PresupuestosV2Api(Sender).PdfAsync(id, Vida.Token);
+            await PresupuestosV2Route.DescargarPdfAsync(JS, id, documento.Bytes, Vida.Token);
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or JSException)
+        { Error = PresupuestosV2Api.Mensaje(ex, "No se pudo descargar el PDF."); }
+        finally { Descargando = false; }
+    }
+    private static string ClaseEstado(EstadoPresupuesto estado) => estado switch
+    {
+        EstadoPresupuesto.Presupuestado => "text-bg-light border",
+        EstadoPresupuesto.Cancelado => "bg-danger-subtle text-danger-emphasis",
+        EstadoPresupuesto.Aprobado => "bg-success-subtle text-success-emphasis",
+        _ => "bg-primary-subtle text-primary-emphasis"
+    };
+    private async Task EliminarAsync(PresupuestoFila p)
+    {
+        if (!p.PuedeEliminar || Eliminando) return;
+        Eliminando = true;
+        try { await PresupuestosV2Route.EliminarAsync(Workspace, Ventana, new(Sender), p.Id, Vida.Token); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (ValidacionPresupuestoException ex) { Error = ex.Message; }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        { Error = PresupuestosV2Api.Mensaje(ex, "No se pudo eliminar el presupuesto."); }
+        finally { Eliminando = false; }
+    }
+    private int Pagina = 1;
+    private int Paginas => Math.Max(1, (int)Math.Ceiling((decimal)Datos.Total / PresupuestosV2Api.Tamano));
+
+    private Guid? UltimoRefresco;
+    [Parameter] public int? PersonaId { get; set; }
+    private void CambioDeFacturacion() => _ = InvokeAsync(async () =>
+    {
+        if (Vida.IsCancellationRequested) return;
+        await CargarAsync(Pagina);
+        StateHasChanged();
+    });
+
+    protected override async Task OnInitializedAsync()
+    {
+        Workspace.EconomiaModificada += CambioDeFacturacion;
+        try { Catalogo = await new PresupuestosV2Api(Sender).CatalogoFiltrosAsync(Vida.Token); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        { Error = "No se pudo cargar el catálogo de filtros."; }
+    }
+    protected override async Task OnParametersSetAsync()
+    {
+        if (UltimoRefresco == Refresco) return;
+        UltimoRefresco = Refresco;
+        await CargarAsync(Pagina);
+    }
+
+    private Task BuscarAsync()
+    {
+        if (Cargando) return Task.CompletedTask;
+        if (Desde > Hasta)
+        {
+            Error = "La fecha inicial debe ser anterior o igual a la final.";
+            return Task.CompletedTask;
+        }
+        if (ModoGestion == "id" && GestionId is not > 0)
+        {
+            Error = "Ingresá el número de gestión.";
+            return Task.CompletedTask;
+        }
+        int? gestion = ModoGestion == "id" ? GestionId : int.TryParse(ModoGestion, out var modo) ? modo : null;
+        Filtros = new(Texto, Estado, Desde, Hasta, Ajuste, Distribucion, bool.TryParse(Envio, out var envio) ? envio : null, gestion, Actualizacion);
+        Datos = new([], 0);
+        Pagina = 1;
+        return CargarAsync(1);
+    }
+
+    private Task LimpiarAsync()
+    {
+        Texto = "";
+        Estado = null;
+        Desde = Hasta = null;
+        Ajuste = Distribucion = GestionId = null;
+        Actualizacion = null;
+        Envio = ModoGestion = null;
+        return BuscarAsync();
+    }
+
+    private async Task CargarAsync(int pagina)
+    {
+        if (Cargando) return;
+        Cargando = true;
+        Error = null;
+        try
+        {
+            Datos = await new PresupuestosV2Api(Sender).ListarAsync(Filtros, pagina, Vida.Token, PersonaId);
+            Pagina = pagina;
+            if (Pagina > Paginas)
+            {
+                Pagina = Paginas;
+                Datos = await new PresupuestosV2Api(Sender).ListarAsync(Filtros, Pagina, Vida.Token, PersonaId);
+            }
+            if (!Datos.Items.Any(p => p.Id == MenuId)) MenuId = null;
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        {
+            Error = PresupuestosV2Api.Mensaje(ex, "No se pudieron cargar los presupuestos.");
+        }
+        finally { Cargando = false; }
+    }
+
+    public void Dispose() { Workspace.EconomiaModificada -= CambioDeFacturacion; Vida.Cancel(); Vida.Dispose(); }
+}

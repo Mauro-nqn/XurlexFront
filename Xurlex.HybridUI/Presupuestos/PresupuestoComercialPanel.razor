@@ -1,0 +1,113 @@
+@namespace Xurlex.HybridUI.Presupuestos
+@using IurixBlazor.Services.Http
+@using IurixBlazor.Shared.Enums
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+@if (Datos is { } datos)
+{
+    <div class="d-flex flex-wrap gap-2 align-items-end">
+        @if (datos.Estado == EstadoPresupuesto.Presupuestado)
+        {
+            <PermisoView Permiso="Presupuestos.Aprobar">
+                <button class="btn btn-sm btn-primary" disabled="@Ocupado" @onclick='() => AplicarAsync("aprobar", "Aprobar presupuesto")'>Aprobar</button>
+            </PermisoView>
+        }
+        @if (datos.Estado is EstadoPresupuesto.Aprobado or EstadoPresupuesto.Asignado)
+        {
+            <PermisoView Permiso="Presupuestos.RevertirAprobacion">
+                <button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado"
+                        @onclick='() => SolicitarMotivo("revertir-aprobacion", "Volver a Presupuestado")'>Volver a Presupuestado</button>
+            </PermisoView>
+        }
+        @if (datos.Estado is EstadoPresupuesto.Presupuestado or EstadoPresupuesto.Aprobado or EstadoPresupuesto.Asignado)
+        {
+            <PermisoView Permiso="Presupuestos.Anular">
+                <button class="btn btn-sm btn-outline-danger" disabled="@Ocupado"
+                        @onclick='() => SolicitarMotivo("anular", "Anular presupuesto")'>Anular</button>
+            </PermisoView>
+        }
+    </div>
+    @if (OperacionPendiente is { } operacion)
+    {
+        <fieldset class="border rounded p-2 my-2" aria-label="@operacion.Titulo">
+            <legend class="h6">@operacion.Titulo</legend>
+            <label class="w-100">Motivo obligatorio
+                <textarea class="form-control form-control-sm" rows="2" maxlength="500" @bind="Motivo" @bind:event="oninput"></textarea>
+            </label>
+            <button class="btn btn-sm btn-danger mt-2" disabled="@(Ocupado || string.IsNullOrWhiteSpace(Motivo))"
+                @onclick="() => AplicarAsync(operacion.Codigo, operacion.Titulo)">Continuar</button>
+            <button class="btn btn-sm btn-outline-secondary mt-2" disabled="@Ocupado" @onclick="() => OperacionPendiente = null">Cancelar</button>
+        </fieldset>
+    }
+    @if (datos.Historial.Length > 0)
+    {
+        <details>
+            <summary>Historial comercial</summary>
+            <ul class="mb-0">
+                @foreach (var h in datos.Historial)
+                {
+                    <li>@h.Operacion · @PresupuestosV2Api.FechaEnvioVisible(h.FechaUtc) · @(h.Usuario ?? $"Usuario #{h.ActorId}")
+                        @if (h.Datos.ValueKind == System.Text.Json.JsonValueKind.Object && h.Datos.TryGetProperty("Motivo", out var motivo) && motivo.ValueKind == System.Text.Json.JsonValueKind.String) { <div>Motivo · @motivo.GetString()</div> }
+                    </li>
+                }
+            </ul>
+        </details>
+    }
+}
+@if (Error is not null) { <p class="alert alert-warning mb-0" role="alert">@Error</p> }
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [Parameter] public EventCallback Cambio { get; set; }
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private readonly CancellationTokenSource Vida = new();
+    private DatosComerciales? Datos;
+    private string Motivo = "";
+    private (string Codigo, string Titulo)? OperacionPendiente;
+    private void SolicitarMotivo(string codigo, string titulo)
+    {
+        Motivo = "";
+        OperacionPendiente = (codigo, titulo);
+    }
+    private string? Error;
+
+    private bool Ocupado;
+    protected override async Task OnInitializedAsync() => await CargarAsync();
+    private PresupuestosV2Api Api => new(Sender);
+
+    private async Task CargarAsync()
+    {
+        try { Datos = await Api.ComercialAsync(Id, Vida.Token); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
+        { Error = "No se pudo consultar el historial comercial."; }
+    }
+
+    private async Task AplicarAsync(string operacion, string titulo)
+    {
+        if (Ocupado || Datos is null) return;
+        if (operacion != "aprobar" && string.IsNullOrWhiteSpace(Motivo)) { Error = "Ingresá el motivo."; return; }
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            if (!await Workspace.ConfirmAsync(titulo, $"Presupuesto #{Id}. La operación no registra movimientos de cuenta ni caja.",
+                "Confirmar", origin: Ventana, destructive: operacion == "anular")) return;
+            await Api.CambiarComercialAsync(Id, operacion, new { Datos.Revision, Motivo }, Vida.Token);
+            Motivo = "";
+            OperacionPendiente = null;
+            await CargarAsync();
+            await Cambio.InvokeAsync();
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (ValidacionPresupuestoException e) { Error = e.Message; }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
+        { Error = PresupuestosV2Api.Mensaje(e, "No se pudo cambiar el estado."); }
+        finally { Ocupado = false; }
+    }
+
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

@@ -1,0 +1,15 @@
+﻿@page "/facturacion-v2/nueva"
+@namespace Xurlex.HybridUI.Economia
+@using IurixBlazor.Shared.Helpers
+@using Xurlex.HybridUI.Workspace
+@layout AdminLayout
+@attribute [Authorize(Policy = Permisos.Facturas.Ver)]
+@attribute [Authorize(Policy = Permisos.Facturas.Crear)]
+@attribute [Authorize(Policy = Permisos.CuentasCorrientes.Ver)]
+@inject WorkspaceWindowService Workspace
+
+<PageTitle>Nueva factura V2</PageTitle>
+
+@code {
+    protected override void OnInitialized() => FacturacionV2Route.Nueva(Workspace);
+}

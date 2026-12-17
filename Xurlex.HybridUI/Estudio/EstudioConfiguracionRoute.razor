@@ -1,0 +1,13 @@
+@page "/config/estudio"
+@namespace Xurlex.HybridUI.Estudio
+@attribute [Authorize(Policy = "Roles.Editar")]
+@layout AdminLayout
+@using Xurlex.HybridUI.Workspace
+@inject WorkspaceWindowService Workspace
+
+
+@code {
+    protected override void OnInitialized() => Abrir();
+    private void Abrir() => AbrirEn(Workspace);
+    public static void AbrirEn(WorkspaceWindowService workspace) => workspace.Open(new("estudio-config", null, "Configuración del Estudio", typeof(EstudioConfiguracion), InitialWidth: 850));
+}

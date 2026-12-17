@@ -1,4 +1,4 @@
-﻿@page "/"
+@page "/"
 @namespace IurixBlazor.Pages
 @addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
 @using IurixBlazor.Shared.Config
@@ -56,10 +56,10 @@
 <script src="js/agenda.js" asp-append-version="true"></script>
 
 
-@* <script src="js/download.js"></script>
+@* <script src="_content/Xurlex.HybridUI/js/download.js"></script>
 <script src="js/pdfPreview.js?v=6"></script> *@
 
-<script src="js/download.js" asp-append-version="true"></script>
+<script src="_content/Xurlex.HybridUI/js/download.js" asp-append-version="true"></script>
 <script src="js/pdfPreview.js" asp-append-version="true"></script>
 
 <!--  Tu archivo modal.js -->
@@ -83,7 +83,7 @@
 
 
 @* <script src="https://cdnjs.cloudflare.com/ajax/libs/toastr.js/latest/toastr.min.js"></script> *@
-<script src="js/site.js" asp-append-version="true"></script>
+<script src="_content/Xurlex.HybridUI/js/site.js" asp-append-version="true"></script>
 
 
 <link href="https://cdnjs.cloudflare.com/ajax/libs/toastr.js/latest/toastr.min.css" rel="stylesheet" />
@@ -92,25 +92,25 @@
 <link rel="stylesheet" href="~/js/casual-xurlex.bundle.css" />
 
 
-@* <script src="js/site.js" ></script> *@
+@* <script src="_content/Xurlex.HybridUI/js/site.js" ></script> *@
 @* <script src="js/voiceDictation.js?v=7"></script> *@
 
 @* <script src="https://cdn.jsdelivr.net/npm/interactjs/dist/interact.min.js"></script> *@
 @* <script src="js/winWindowDrag.js" asp-append-version="true"></script> *@
 
-@* <script src="js/device.js"></script> *@
+@* <script src="_content/Xurlex.HybridUI/js/device.js"></script> *@
 
 
-<script src="js/device.js" asp-append-version="true"></script>
-<script src="js/winCapture.js" asp-append-version="true"></script>
-<script src="js/floatingWindows.js" asp-append-version="true"></script>
+<script src="_content/Xurlex.HybridUI/js/device.js" asp-append-version="true"></script>
+<script src="_content/Xurlex.HybridUI/js/winCapture.js" asp-append-version="true"></script>
+<script src="_content/Xurlex.HybridUI/js/floatingWindows.js" asp-append-version="true"></script>
 <script src="js/googleLink.js" asp-append-version="true"></script>
 
 <!-- Nuestro helper para mover ventanas (NO es módulo) -->
-<script src="js/winCapture.js" asp-append-version="true"></script>
+<script src="_content/Xurlex.HybridUI/js/winCapture.js" asp-append-version="true"></script>
 
 
-@* <script src="js/floatingWindows.js"></script>
+@* <script src="_content/Xurlex.HybridUI/js/floatingWindows.js"></script>
 <script src="js/googleLink.js"></script> *@
 
 
@@ -217,11 +217,7 @@
             }
 
             // 3) disparamos la lógica de logout en Blazor
-            try {
-                await DotNet.invokeMethodAsync('IurixBlazor', 'CerrarSesionPorInactividad');
-            } catch (err) {
-                console.error("Error en CerrarSesionPorInactividad:", err);
-            }
+            window.location.assign(new URL("logout", document.baseURI));
 
         }, warningBefore);
     }
@@ -420,7 +416,7 @@
 
         warningTimeout = setTimeout(() => {
             document.body.removeChild(overlay);
-            DotNet.invokeMethodAsync('IurixBlazor', 'CerrarSesionPorInactividad');
+            window.location.assign(new URL("logout", document.baseURI));
         }, warningBefore);
     }
 
@@ -640,19 +636,7 @@
 
 
 
-<script>
-    window.cerrarMobileMenu = () => {
-        const el = document.getElementById('mobileMenu');
-        if (!el || !window.bootstrap) return;
-
-        const offcanvas = bootstrap.Offcanvas.getInstance(el) || new bootstrap.Offcanvas(el);
-        offcanvas.hide();
-    }
-</script>
-
-<script>
-    window.obtenerAnchoPantalla = () => window.innerWidth;
-</script>
+<script src="_content/Xurlex.HybridUI/js/layout.js" asp-append-version="true"></script>
 
 
 <script>
@@ -677,7 +661,7 @@ window.iurixAbrirAdjuntoHtml = function (html) {
 
 
 
-<link rel="stylesheet" href="css/floatingWindows.css">
+<link rel="stylesheet" href="_content/Xurlex.HybridUI/css/floatingWindows.css">
 
 
 

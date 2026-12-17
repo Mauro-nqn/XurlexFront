@@ -11,12 +11,15 @@ public sealed class ApiRequestSender : IApiRequestSender
     private readonly IHttpClientFactory _factory;
     private readonly IJSRuntime _js;
     private readonly ConfigService _config;
+    private readonly Xurlex.HybridUI.Workspace.ActualizacionAutorizacion _autorizacion;
 
-    public ApiRequestSender(IHttpClientFactory factory, IJSRuntime js, ConfigService config)
+    public ApiRequestSender(IHttpClientFactory factory, IJSRuntime js, ConfigService config,
+        Xurlex.HybridUI.Workspace.ActualizacionAutorizacion autorizacion)
     {
         _factory = factory;
         _js = js;
         _config = config;
+        _autorizacion = autorizacion;
     }
 
     public async Task<HttpResponseMessage> SendAsync(
@@ -56,6 +59,9 @@ public sealed class ApiRequestSender : IApiRequestSender
 
         using var client = _factory.CreateClient("ApiTransport");
         // Contenido buffered: disponer este cliente no cierra el pool de la factory.
-        return await client.SendAsync(request, cancellationToken);
+        var response = await client.SendAsync(request, cancellationToken);
+        if (relativeUri != "api/auth/mi-usuario" && response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
+            _autorizacion.Solicitar(response.StatusCode == HttpStatusCode.Forbidden);
+        return response;
     }
 }

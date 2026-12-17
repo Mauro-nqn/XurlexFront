@@ -1,0 +1,148 @@
+@namespace Xurlex.HybridUI.Presupuestos
+@using IurixBlazor.Services.Http
+@using Microsoft.AspNetCore.Components.Web
+@inject IApiRequestSender Sender
+@implements IDisposable
+
+<div class="selector-cliente @(Compacto ? "selector-compacto" : null)">
+    @if (Cliente is { } c)
+    {
+        @if (Compacto)
+        {
+            <div class="ficha-compacta">
+                <strong>@c.NombreVisible</strong>
+                <small>@Documento(c) · @Dato(c.CondicionIva)</small>
+                <small>@Domicilio(c)</small>
+                @if (PuedeBuscar && !Abierto && !CambiarDesdeExterior)
+                {
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => Abierto = true">Cambiar cliente</button>
+                }
+            </div>
+        }
+        else
+        {
+        <div class="ficha-cliente">
+            <div><strong>@c.NombreVisible</strong><small>@Documento(c)</small></div>
+            <div><small>Condición de IVA</small><span>@Dato(c.CondicionIva)</span></div>
+            <div><small>Domicilio</small><span>@Dato(string.Join(", ", new[] { c.Domicilio, c.Ciudad, c.Provincia }.Where(x => !string.IsNullOrWhiteSpace(x))))</span></div>
+            @if (PuedeBuscar && !Abierto) { <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => Abierto = true">Cambiar cliente</button> }
+        </div>
+        }
+    }
+    @if (PuedeBuscar && (Cliente is null || (Abierto && !CambiarDesdeExterior)))
+    {
+        <div class="input-group input-group-sm">
+            <input class="form-control @(Invalido ? "is-invalid" : null)" aria-invalid="@Invalido.ToString().ToLowerInvariant()"
+                   aria-label="Buscar cliente" role="combobox" aria-expanded="@Desplegado.ToString().ToLowerInvariant()" aria-controls="@ListaId"
+                   aria-activedescendant="@OpcionActiva" aria-autocomplete="list"
+                   placeholder="Nombre, DNI o CUIT" maxlength="150"
+                   @bind="Busqueda" @bind:event="oninput" @bind:after="AlEscribirAsync" @onkeydown="TeclaAsync" />
+            <button class="btn btn-outline-primary" type="button" disabled="@(Buscando || Busqueda.Trim().Length < 2)" @onclick="BuscarAsync">Buscar</button>
+            @if (Cliente is not null) { <button type="button" class="btn btn-outline-secondary" @onclick="Cerrar">Cerrar</button> }
+        </div>
+        @if (Desplegado)
+        {
+            <div class="resultados-cliente">
+                <ul role="listbox" id="@ListaId" aria-label="Resultados de clientes">
+                    @for (var i = 0; i < Clientes.Length; i++)
+                    {
+                        var resultado = Clientes[i];
+                        <li id="@($"{ListaId}-{i}")" role="option" aria-selected="@((Indice == i).ToString().ToLowerInvariant())"
+                            class="@(Indice == i ? "elegido" : null)" @onclick="() => ElegirAsync(resultado)">
+                            <strong>@resultado.NombreVisible</strong><small>@Documento(resultado)</small>
+                        </li>
+                    }
+                </ul>
+                @if (Clientes.Length == 0) { <p class="m-2">Sin resultados.</p> }
+            </div>
+        }
+        @if (Error is not null) { <small role="alert" class="text-danger">@Error</small> }
+    }
+</div>
+
+@code {
+    [Parameter] public ClientePresupuesto? Cliente { get; set; }
+    [Parameter] public EventCallback<ClientePresupuesto> Seleccionado { get; set; }
+    [Parameter] public bool PuedeBuscar { get; set; }
+    [Parameter] public bool Compacto { get; set; }
+    [Parameter] public bool CambiarDesdeExterior { get; set; }
+    [Parameter] public bool Autocompletar { get; set; }
+    [Parameter] public bool Invalido { get; set; }
+    [Parameter] public Func<string, CancellationToken, Task<ClientePresupuesto[]>>? BuscarClientes { get; set; }
+
+    private readonly CancellationTokenSource Vida = new();
+    private readonly string ListaId = $"presupuesto-clientes-{Guid.NewGuid():N}";
+    private ClientePresupuesto[] Clientes = [];
+    private string Texto = "";
+    private string Busqueda
+    {
+        get => Texto;
+        set { Texto = value; Desplegado = false; }
+    }
+    private string? Error;
+    private bool Abierto, Desplegado, Buscando;
+    private CancellationTokenSource? Solicitud;
+    private int Indice;
+    private string? OpcionActiva => Desplegado && Clientes.Length > 0 ? $"{ListaId}-{Indice}" : null;
+
+    private Task AlEscribirAsync() => Autocompletar ? BuscarAsync(conPausa: true) : Task.CompletedTask;
+    private Task BuscarAsync() => BuscarAsync(conPausa: false);
+
+    private async Task BuscarAsync(bool conPausa)
+    {
+        Solicitud?.Cancel();
+        if (Busqueda.Trim().Length < 2) return;
+        using var solicitud = CancellationTokenSource.CreateLinkedTokenSource(Vida.Token);
+        Solicitud = solicitud;
+        Buscando = true;
+        Error = null;
+        var termino = Busqueda;
+        try
+        {
+            if (conPausa) await Task.Delay(250, solicitud.Token);
+            var resultados = BuscarClientes is null
+                ? await new PresupuestosV2Api(Sender).BuscarClienteAsync(termino.Trim(), solicitud.Token)
+                : await BuscarClientes(termino.Trim(), solicitud.Token);
+            if (solicitud.IsCancellationRequested || termino != Busqueda) return;
+            Clientes = resultados;
+            Indice = 0;
+            Desplegado = true;
+        }
+        catch (OperationCanceledException) when (solicitud.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        { if (!solicitud.IsCancellationRequested) Error = PresupuestosV2Api.Mensaje(ex, "No se pudo buscar clientes."); }
+        finally
+        {
+            if (Solicitud == solicitud)
+            {
+                Solicitud = null;
+                Buscando = false;
+            }
+        }
+    }
+
+    private async Task TeclaAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") Cerrar();
+        else if (e.Key == "Enter")
+        {
+            if (Desplegado && Clientes.Length > 0) await ElegirAsync(Clientes[Indice]);
+            else await BuscarAsync();
+        }
+        else if (Desplegado && Clientes.Length > 0 && e.Key is "ArrowDown" or "ArrowUp")
+            Indice = Math.Clamp(Indice + (e.Key == "ArrowDown" ? 1 : -1), 0, Clientes.Length - 1);
+    }
+
+    private async Task ElegirAsync(ClientePresupuesto cliente)
+    {
+        Cerrar();
+        await Seleccionado.InvokeAsync(cliente);
+    }
+
+    private void Cerrar() { Solicitud?.Cancel(); Desplegado = false; Abierto = false; Busqueda = ""; Error = null; }
+    private static string Dato(string? dato) => string.IsNullOrWhiteSpace(dato) ? "Sin registrar" : dato;
+    private static string Domicilio(ClientePresupuesto c) => Dato(string.Join(", ", new[] { c.Domicilio, c.Ciudad, c.Provincia }.Where(x => !string.IsNullOrWhiteSpace(x))));
+    private static string Documento(ClientePresupuesto c) => !string.IsNullOrWhiteSpace(c.Cuit) ? $"CUIT {c.Cuit}" :
+        !string.IsNullOrWhiteSpace(c.Dni) ? $"DNI {c.Dni}" : "Documento sin registrar";
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

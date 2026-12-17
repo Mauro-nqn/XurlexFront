@@ -1,0 +1,15 @@
+@namespace Xurlex.HybridUI.Workspace
+@page "/usuarios-v2"
+@attribute [Authorize(Policy = "Usuarios.Ver")]
+@layout AdminLayout
+@inject WorkspaceWindowService Workspace
+
+<PageTitle>Usuarios V2 | Xurlex</PageTitle>
+
+@code {
+    protected override void OnInitialized() => OpenList();
+
+    private void OpenList() => AbrirEn(Workspace);
+
+    public static void AbrirEn(WorkspaceWindowService workspace) => workspace.Open(new("usuarios-lista", null, "Usuarios V2", typeof(UsuariosV2List), StartMaximized: true));
+}

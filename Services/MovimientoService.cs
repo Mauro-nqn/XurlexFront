@@ -1,4 +1,4 @@
-﻿using IurixBlazor.Pages;
+using IurixBlazor.Pages;
 using IurixBlazor.Shared.Config;
 using IurixBlazor.Shared.Dtos;
 using Microsoft.AspNetCore.Mvc;
@@ -11,12 +11,14 @@ using static Org.BouncyCastle.Math.EC.ECCurve;
 public class MovimientoService
 {
     private readonly HttpClient _http;
+    private readonly IurixBlazor.Services.MovimientoContextoV2Service _escritura;
 
-    public MovimientoService(IHttpClientFactory factory, ConfigService config)
+    public MovimientoService(IHttpClientFactory factory, ConfigService config, IurixBlazor.Services.Http.IApiRequestSender sender)
     {
         //var baseUrl = $"{(config.UsaHttpsServidorBackend ? "https" : "http")}://{config.IpServidor}:{config.Puerto}/";
         //_http = new HttpClient { BaseAddress = new Uri(baseUrl) };
         _http = factory.CreateClient("Api");
+        _escritura = new(sender);
     }
 
 
@@ -84,16 +86,7 @@ public class MovimientoService
     //    return await resp.Content.ReadFromJsonAsync<MovimientoDto>();
     //}
 
-    public async Task<MovimientoDto?> CrearYDevolverAsync(CrearMovimientoDto dto)
-    {
-        var resp = await _http.PostAsJsonAsync("api/movimiento", dto);
-        var body = await resp.Content.ReadAsStringAsync();
-
-        if (!resp.IsSuccessStatusCode)
-            throw new HttpRequestException($"POST movimientos -> {(int)resp.StatusCode} {resp.ReasonPhrase}. Body: {body}");
-
-        return JsonSerializer.Deserialize<MovimientoDto>(body, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-    }
+    public Task<MovimientoDto?> CrearYDevolverAsync(CrearMovimientoDto dto) => _escritura.CrearAsync(dto);
 
     public async Task<bool> CrearAsync(CrearMovimientoDto dto) // tu método viejo (si querés mantenerlo)
     {
@@ -102,13 +95,7 @@ public class MovimientoService
     }
 
 
-    public async Task ActualizarAsync(int id, CrearMovimientoDto dto)
-    {
-        var response = await _http.PatchAsJsonAsync($"api/movimiento/{id}", dto);
-        var body = await response.Content.ReadAsStringAsync();
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"PATCH {id} -> {(int)response.StatusCode}. Body: {body}");
-    }
+    public Task ActualizarAsync(int id, CrearMovimientoDto dto) => _escritura.ActualizarAsync(id, dto);
 
     //public async Task EliminarAsync(int id)
     //{

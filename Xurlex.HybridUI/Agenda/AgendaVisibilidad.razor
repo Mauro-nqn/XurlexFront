@@ -1,0 +1,10 @@
+@namespace Xurlex.HybridUI.Agenda
+
+<span class="agenda-visibilidad @(Evento.SoloVisibleParaMi ? "agenda-visibilidad-privada" : null)">
+    <i class="bi @(Evento.SoloVisibleParaMi ? "bi-lock-fill" : Evento.EsParaTodos ? "bi-building" : "bi-people")" aria-hidden="true"></i>
+    @Evento.VisibilidadTexto
+</span>
+
+@code {
+    [Parameter, EditorRequired] public AgendaEvento Evento { get; set; } = default!;
+}

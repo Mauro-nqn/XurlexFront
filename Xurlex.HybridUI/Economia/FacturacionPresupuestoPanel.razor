@@ -1,0 +1,104 @@
+@namespace Xurlex.HybridUI.Economia
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@using static Xurlex.HybridUI.Presupuestos.PresupuestosV2Api
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<section class="border rounded p-2 mb-2 small" aria-label="Facturación del presupuesto">
+    <strong>Facturación</strong>
+    @if (ErrorCotizacion is not null) { <p role="alert" class="text-danger">@ErrorCotizacion</p> }
+    @if (Ficha is { } p)
+    {
+        <span> · @p.Estado · @p.Actualizacion</span>
+        @if (p.Pendiente > 0)
+        {
+            <PermisoView Permiso="Facturas.Crear">
+                <button class="btn btn-sm btn-outline-primary ms-2" @onclick="() => FacturacionV2Route.Nueva(Workspace,p.Cliente,p.Id)">Facturar</button>
+            </PermisoView>
+        }
+        @if (p.Actualizacion == "Cotización desactualizada")
+        {
+            <PermisoView Permiso="Presupuestos.Revalorizar">
+                <button class="btn btn-sm btn-outline-secondary" disabled="@Actualizando" @onclick="Actualizar">Actualizar</button>
+            </PermisoView>
+        }
+        <div>Contrato @Importe(p.Total) · Facturado contractual @Importe(p.Facturado) · Pendiente @Importe(p.Pendiente) · Anticipos @Importe(p.Anticipos)</div>
+        <details>
+            <summary>Partidas y comprobantes (@p.Comprobantes.Length)</summary>
+            @foreach (var c in p.Partidas)
+            {
+                <div>#@c.Id @c.Descripcion · Facturadas @c.Facturada.ToString("N2", Cultura) de @c.Contratada.ToString("N2", Cultura) · Pendientes en este tramo @c.Pendiente.ToString("N2", Cultura) · @c.Variable @Importe(c.Total)</div>
+            }
+            @foreach (var d in p.Comprobantes)
+            {
+                <div>
+                    <button type="button" class="btn btn-sm btn-link" @onclick="() => FacturacionV2Route.Ver(Workspace,d.FacturaId)">
+                        @(d.Tipo switch { "Revertir" => "NC con conceptos pendientes de facturar", "Monetaria" => "NC de reducción de importe", "Débito" => "Nota de débito", _ => "Factura" })
+                        @EconomiaApi.NumeroComprobante(d.Tipo == "Débito" ? 2 : d.Tipo is "Monetaria" or "Revertir" ? 3 : 1, 0, d.Numero) · @d.Fecha.ToString("dd/MM/yyyy") · @Importe(d.Lineas.Sum(l=>l.Total))
+                    </button>
+                    @foreach (var l in d.Lineas)
+                    {
+                        <span class="me-2">Partida #@l.PartidaId · @l.Cantidad × @Importe(l.Total / l.Cantidad)</span>
+                    }
+                </div>
+            }
+        </details>
+    }
+    else { <span role="status"> @Mensaje</span> }
+</section>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    private ContratoFacturable? Ficha;
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private bool Actualizando;
+    private string? ErrorCotizacion;
+    private async Task Actualizar()
+    {
+        if (Actualizando) return;
+        Actualizando = true;
+        ErrorCotizacion = null;
+        try
+        {
+            var api = new EconomiaApi(Sender);
+            var previa = await api.PreviaCotizacionAsync(Id,Vida.Token);
+            var referencias = string.Join("\n", previa.Referencias.Select(r => $"{r.Variable} · {Importe(r.Registrada ?? 0)} → {Importe(r.Vigente ?? 0)}"));
+            var detalle = $"{referencias}\nAnticipos históricos {Importe(previa.Anticipos)}\n" +
+                $"Pendiente de cobro {Importe(previa.PendienteRegistrado)} → {Importe(previa.PendientePropuesto)}\n" +
+                $"Total registrado {Importe(previa.Registrado)} → {Importe(previa.Propuesto)}";
+            if (!await Workspace.ConfirmAsync("Actualizar cotización","Revisá los importes propuestos.","Confirmar actualización",
+                origin:Ventana,detail:detalle,destructive:false)) return;
+            await api.ConfirmarCotizacionAsync(Id,previa.Revision,Vida.Token);
+            Workspace.PublicarCambioEconomico();
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { ErrorCotizacion = ex is InvalidOperationException ? ex.Message : "No se pudo actualizar la cotización."; }
+        finally { Actualizando = false; }
+    }
+    private string Mensaje = "Consultando…";
+    private readonly CancellationTokenSource Vida = new();
+    private int Revision;
+    protected override void OnInitialized() => Workspace.EconomiaModificada += Cambio;
+    protected override Task OnParametersSetAsync() => Consultar();
+    private void Cambio() => _ = InvokeAsync(async () => { await Consultar(); StateHasChanged(); });
+    private async Task Consultar()
+    {
+        var actual = ++Revision;
+        try
+        {
+            var datos = await new EconomiaApi(Sender).FacturableAsync(Id,Vida.Token);
+            if (actual == Revision) Ficha = datos;
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or System.Text.Json.JsonException)
+        {
+            if (actual != Revision) return;
+            Ficha = null;
+            Mensaje = ex is InvalidOperationException ? ex.Message : "No se pudo consultar el saldo facturable.";
+        }
+    }
+    public void Dispose() { Workspace.EconomiaModificada -= Cambio; Vida.Cancel(); Vida.Dispose(); }
+}

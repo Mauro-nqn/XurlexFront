@@ -16,7 +16,23 @@ public class GestionBase : ComponentBase
 
     [Inject] protected IJSRuntime JS { get; set; } = default!;
 
-    protected List<GestionDto>? Gestiones;
+    //protected List<GestionDto>? Gestiones;
+
+    protected List<GestionDto> Gestiones { get; set; } = new();
+
+    protected int PaginaActual { get; set; } = 1;
+    protected int TamanoPagina { get; set; } = 50;
+    protected int TotalGestiones { get; set; }
+
+    protected bool CargandoGestiones { get; set; }
+
+    protected int TotalPaginas =>
+        TotalGestiones == 0
+            ? 1
+            : (int)Math.Ceiling(TotalGestiones / (double)TamanoPagina);
+
+    protected bool TienePaginaAnterior => PaginaActual > 1;
+    protected bool TienePaginaSiguiente => PaginaActual < TotalPaginas;
 
 
     protected int? FiltroResponsableId { get; set; }
@@ -56,7 +72,9 @@ public class GestionBase : ComponentBase
 
         //Gestiones = await GestionService.ObtenerTodasAsync();
         // Carga inicial sin filtros (trae todas)
-        Gestiones = await GestionService.FiltrarGestionesAsync(null, null, null, null);
+        //Gestiones = await GestionService.FiltrarGestionesAsync(null, null, null, null);
+
+        await CargarGestiones();
 
         // Cargar combos de filtros
         Responsables = await UsuarioService.ObtenerUsuariosAsync();
@@ -91,18 +109,30 @@ public class GestionBase : ComponentBase
     //    );
     //}
 
+    //protected async Task BuscarGestiones()
+    //{
+    //    var texto = string.IsNullOrWhiteSpace(FiltroNombreProceso)
+    //        ? null
+    //        : FiltroNombreProceso.Trim();
+
+    //    Gestiones = await GestionService.FiltrarGestionesAsync(
+    //        FiltroResponsableId,
+    //        FiltroTipo,
+    //        texto,
+    //        FiltroPersonaId
+    //    );
+    //}
+
+
     protected async Task BuscarGestiones()
     {
-        var texto = string.IsNullOrWhiteSpace(FiltroNombreProceso)
+        FiltroNombreProceso = string.IsNullOrWhiteSpace(FiltroNombreProceso)
             ? null
             : FiltroNombreProceso.Trim();
 
-        Gestiones = await GestionService.FiltrarGestionesAsync(
-            FiltroResponsableId,
-            FiltroTipo,
-            texto,
-            FiltroPersonaId
-        );
+        PaginaActual = 1;
+
+        await CargarGestiones();
     }
 
     protected async Task HandleEnter(KeyboardEventArgs e)
@@ -170,14 +200,33 @@ public class GestionBase : ComponentBase
 
 
 
+    //protected async Task EliminarGestion(int id)
+    //{
+    //    var confirmar = await JS.InvokeAsync<bool>("confirm", "¿Eliminar esta gestión?");
+    //    if (confirmar)
+    //    {
+    //        await GestionService.EliminarAsync(id);
+    //        Gestiones = await GestionService.ObtenerTodasAsync();
+    //    }
+    //}
+
     protected async Task EliminarGestion(int id)
     {
-        var confirmar = await JS.InvokeAsync<bool>("confirm", "¿Eliminar esta gestión?");
-        if (confirmar)
-        {
-            await GestionService.EliminarAsync(id);
-            Gestiones = await GestionService.ObtenerTodasAsync();
-        }
+        var confirmar = await JS.InvokeAsync<bool>(
+            "confirm",
+            "¿Eliminar esta gestión?");
+
+        if (!confirmar)
+            return;
+
+        await GestionService.EliminarAsync(id);
+
+        // Si eliminamos el único registro de la última página,
+        // volvemos una página.
+        if (Gestiones.Count == 1 && PaginaActual > 1)
+            PaginaActual--;
+
+        await CargarGestiones();
     }
 
 
@@ -208,4 +257,66 @@ public class GestionBase : ComponentBase
 
     protected Task IrAMovimientosExtrajudicial(int gestionId, int procesoId)
         => IrAMovimientos("Extrajudicial", gestionId, procesoId);
+
+
+
+
+
+
+
+    protected async Task CargarGestiones()
+    {
+        try
+        {
+            CargandoGestiones = true;
+
+            var resultado = await GestionService.ObtenerGestionesPaginadasAsync(
+                PaginaActual,
+                TamanoPagina,
+                FiltroResponsableId,
+                FiltroTipo,
+                FiltroNombreProceso,
+                FiltroPersonaId);
+
+            Gestiones = resultado.Items;
+            TotalGestiones = resultado.Total;
+            PaginaActual = resultado.Page;
+            TamanoPagina = resultado.PageSize;
+        }
+        finally
+        {
+            CargandoGestiones = false;
+        }
+    }
+
+
+
+    protected async Task PaginaAnterior()
+    {
+        if (!TienePaginaAnterior)
+            return;
+
+        PaginaActual--;
+        await CargarGestiones();
+    }
+
+    protected async Task PaginaSiguiente()
+    {
+        if (!TienePaginaSiguiente)
+            return;
+
+        PaginaActual++;
+        await CargarGestiones();
+    }
+
+    protected async Task AlCambiarTamanoPagina(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out var nuevoTamano))
+            return;
+
+        TamanoPagina = nuevoTamano;
+        PaginaActual = 1;
+
+        await CargarGestiones();
+    }
 }

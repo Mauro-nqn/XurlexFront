@@ -1,0 +1,351 @@
+@namespace IurixBlazor.Components.Movimientos
+@using IurixBlazor.Services
+@using Xurlex.HybridUI.Agenda
+@inject AuthenticationStateProvider Auth
+@using Xurlex.HybridUI.Workspace
+@inject MovimientoContextoV2Service Api
+@inject GestionesWorkspace Gestiones
+@inject WorkspaceWindowService Workspace
+@inject IInterfazXurlex Interfaz
+@implements IDisposable
+
+<div class="editor-surface">
+<EditForm EditContext="Edicion" class="movement-editor" OnValidSubmit="Guardar">
+    <div class="body">
+        @if (Cargando) { <p role="status">Cargando movimiento…</p> }
+        @if (Listo)
+        {
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+            <fieldset disabled="@(Guardando || Leyendo || QuitandoEscrito)">
+                <MovimientoDatos Modelo="Modelo" />
+                <section>
+                    <h2>Escrito y modelo</h2>
+                    @if (VinculoGuardadoEnApi)
+                    {
+                        <p class="small text-muted">La asociación del escrito se guarda al crearlo o quitarlo. Cancelar la edición del movimiento conserva ese cambio.</p>
+                    }
+                    @if (Modelo.EscritoBaseId is int escrito)
+                    {
+                        @if (Id is int movimiento)
+                        {
+                            <EscritoAsociado MovimientoId="movimiento" EscritoId="escrito" Documento="EscritoVinculado" OnQuitar="QuitarEscrito" />
+                        }
+                    }
+                    else
+                    {
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="CargarModelos">Buscar modelos Collabora</button>
+                        @if (Modelos is not null)
+                        {
+                            <label for="@($"{InputPrefix}-modelo")">Modelo de escrito</label>
+                            <InputSelect id="@($"{InputPrefix}-modelo")" class="form-select form-select-sm" @bind-Value="ModeloSeleccionadoId">
+                                <option value="">Sin modelo</option>
+                                @foreach (var modelo in Modelos) { <option value="@modelo.Id">@modelo.Titulo</option> }
+                            </InputSelect>
+                        }
+                        @if (Id is int movimiento)
+                        {
+                            <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => NuevoEscrito(movimiento)">@(ModeloSeleccionadoId.HasValue ? "Crear desde modelo" : "Nuevo escrito")</button>
+                        }
+                        else { <p>Guardá el movimiento antes de crear un escrito vinculado.</p> }
+                    }
+                    @if (Gestiones.Extensiones?.PartesEditor is not null && Id is int registrado)
+                    {
+                        <a href="@($"/gestiones-v2/{Context.Id}/movimientos/{registrado}/editar")">Opciones avanzadas de escritos</a>
+                    }
+                </section>
+                <section>
+                    <h2>Adjuntos</h2>
+                    <InputFile OnChange="Adjuntar" multiple />
+                    @foreach (var file in Existentes)
+                    {
+                        <div class="file">
+                            <span>@file.Nombre</span>
+                            <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => Gestiones.VerAdjunto(file)">Ver</button>
+                            @if (Path.GetExtension(file.Nombre).ToLowerInvariant() is ".rtf" or ".docx")
+                            {
+                                <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => Gestiones.VerAdjunto(file, editar: true)">Editar con Collabora</button>
+                            }
+                            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => Alternar(file.Id)">
+                                @(Modelo.ArchivosEliminarIds.Contains(file.Id) ? "Conservar" : "Quitar")
+                            </button>
+                        </div>
+                    }
+                    @foreach (var file in Nuevos)
+                    {
+                        <div class="file">
+                            <span>@file.Nombre</span>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => Nuevos.Remove(file)">Quitar</button>
+                        </div>
+                    }
+                </section>
+            </fieldset>
+        }
+        @if (Id is { } agendable && Listo)
+        {
+            <PermisoView Permiso="@Permisos.Agenda.Ver">
+                <div class="movement-agenda">
+                    <AgendaVinculados GestionId="Context.Id" MovimientoId="agendable" TituloMovimiento="@Modelo.Titulo" />
+                </div>
+            </PermisoView>
+        }
+    </div>
+    <footer>
+        @if (Error is not null) { <p role="alert">@Error</p> }
+        <button class="btn btn-sm btn-primary" type="submit" disabled="@(!Listo || Guardando || Leyendo)">@(Guardando ? "Guardando…" : "Guardar movimiento")</button>
+        @if (!Id.HasValue && PuedeAgendar)
+        { <button class="btn btn-sm btn-outline-primary" type="button" disabled="@(!Listo || Guardando || Leyendo)" @onclick="GuardarYAgendar">Guardar y agendar</button> }
+        <button class="btn btn-sm btn-outline-secondary" type="button" @onclick="Cancelar" disabled="@(Guardando || Leyendo)">Cancelar</button>
+    </footer>
+</EditForm>
+</div>
+
+
+@code {
+    [Parameter, EditorRequired] public GestionDto Context { get; set; } = default!;
+    [Parameter] public int? Id { get; set; }
+    [CascadingParameter] private WorkspaceWindowState Window { get; set; } = default!;
+    private CrearMovimientoDto Modelo { get; } = new() { PreservarAgenda = true };
+    private EditContext Edicion = default!;
+    private List<ArchivoMovimientoDto> Existentes = [];
+    private readonly List<CrearArchivoMovimientoDto> Nuevos = [];
+    private readonly CancellationTokenSource Lifetime = new();
+    private bool Cargando = true, Listo, Guardando, Leyendo;
+    private bool PuedeAgendar;
+    private List<CollaboraEscritoDto>? Modelos;
+    private int? ModeloSeleccionadoId;
+    private bool Alta, QuitandoEscrito, VinculoGuardadoEnApi;
+    private int VersionEscrito;
+    private MovimientoContextoV2Service.EscritoVinculadoDto? EscritoVinculado;
+    private readonly string InputPrefix = Guid.NewGuid().ToString("N");
+    private string? Error;
+    private const long MaxAdjuntos = 12L * 1024 * 1024;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Alta = !Id.HasValue;
+        Gestiones.MovimientosCambiados += RefrescarEscrito;
+        Edicion = new(Modelo);
+
+        Window.CloseGuard.HasChanges = TieneCambios;
+        Window.CloseGuard.Busy = () => Guardando || QuitandoEscrito;
+        try
+        {
+            if (!await Gestiones.PuedeAsync(Permisos.Gestiones.Editar))
+            {
+                Error = "No tenés permiso para editar movimientos.";
+                return;
+            }
+            var usuario = (await Auth.GetAuthenticationStateAsync()).User;
+            PuedeAgendar = usuario.HasClaim("Permiso", Permisos.Agenda.Ver) &&
+                usuario.HasClaim("Permiso", Permisos.Agenda.Crear);
+            Modelo.UsuarioId = await Interfaz.ObtenerUsuarioIdAsync();
+            Modelo.ProcesoJudicialId = Context.TipoGestion == "Judicial" ? Context.ProcesoJudicial?.Id : null;
+            Modelo.ProcesoExtrajudicialId = Context.TipoGestion == "Extrajudicial" ? Context.ProcesoExtrajudicial?.Id : null;
+            var proceso = Modelo.ProcesoJudicialId ?? Modelo.ProcesoExtrajudicialId;
+            if (Modelo.UsuarioId <= 0 || proceso is null)
+            {
+                Error = "El usuario o el proceso del expediente ya no está disponible.";
+                return;
+            }
+            Modelo.Fecha = HoraHelper.NowArUnspecified();
+            if (Id.HasValue)
+            {
+                var original = await Api.GetAsync<MovimientoDto>($"api/movimiento/{Id.Value}", Lifetime.Token);
+                if (original is null || !MovimientoContextoV2Service.Pertenece(original, Context.TipoGestion, proceso.Value))
+                {
+                    Error = "El movimiento no pertenece a este expediente o ya no está disponible.";
+                    return;
+                }
+                Modelo.Titulo = original.Titulo;
+                Modelo.Detalle = original.Detalle;
+                Modelo.DescripcionManual = original.DescripcionManual;
+                Modelo.Fecha = HoraHelper.FromUtcToArUnspecified(original.Fecha);
+                Modelo.EscritoBaseId = original.EscritoBaseId;
+                await CargarEscrito(Id.Value);
+                Modelo.PreservarEscrito = true;
+                Existentes = original.Archivos;
+            }
+            Listo = true;
+        }
+        catch (Exception) when (!Lifetime.IsCancellationRequested) { Error = "No se pudo cargar el movimiento."; }
+        catch (OperationCanceledException) { }
+        finally { Cargando = false; }
+    }
+
+    private void NuevoEscrito(int movimiento)
+    {
+        if (Modelo.EscritoBaseId.HasValue || QuitandoEscrito) return;
+        var modelo = Modelos?.FirstOrDefault(x => x.Id == ModeloSeleccionadoId);
+        // El editor de escritos recibe el modelo una sola vez. El movimiento guarda solo el vínculo persistido.
+        ModeloSeleccionadoId = null;
+        Gestiones.AbrirCollabora("escritos", null, "Nuevo escrito", movimientoId: movimiento, gestionId: Context.Id, modelo: modelo);
+    }
+
+    private void RefrescarEscrito(int gestionId)
+    {
+        if (gestionId != Context.Id || Id is not int id || Guardando) return;
+        _ = InvokeAsync(async () =>
+        {
+            var version = ++VersionEscrito;
+            try
+            {
+                var vigente = await Api.GetAsync<MovimientoDto>($"api/movimiento/{id}", Lifetime.Token);
+                if (vigente is not null && version == VersionEscrito)
+                {
+                    if (Modelo.EscritoBaseId != vigente.EscritoBaseId)
+                    {
+                        ModeloSeleccionadoId = null;
+                        VinculoGuardadoEnApi = true;
+                    }
+                    Modelo.EscritoBaseId = vigente.EscritoBaseId;
+                    await CargarEscrito(id);
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+            { if (version == VersionEscrito) Error = "No se pudo actualizar el escrito asociado."; }
+            catch (OperationCanceledException) when (Lifetime.IsCancellationRequested) { return; }
+            StateHasChanged();
+        });
+    }
+
+    private async Task CargarEscrito(int id)
+    {
+        var version = VersionEscrito;
+        EscritoVinculado = null;
+        if (!Modelo.EscritoBaseId.HasValue) return;
+        try
+        {
+            var escrito = await Api.EscritoVinculadoAsync(id, Lifetime.Token);
+            if (version == VersionEscrito && escrito?.Id == Modelo.EscritoBaseId) EscritoVinculado = escrito;
+        }
+        catch (HttpRequestException) { Error = "No se pudieron cargar los datos del escrito asociado."; }
+        catch (System.Text.Json.JsonException) { Error = "Los datos del escrito tienen un formato inesperado."; }
+    }
+
+    private async Task QuitarEscrito(int escrito)
+    {
+        if (Id is not int id || QuitandoEscrito || Guardando) return;
+        QuitandoEscrito = true;
+        try
+        {
+            if (!await Workspace.ConfirmAsync("Quitar escrito",
+                "Se quitará la asociación con este movimiento. El documento se conserva.", "Quitar escrito", origin: Window)) return;
+            await Api.QuitarEscritoAsync(id, escrito, Lifetime.Token);
+            VersionEscrito++;
+            Modelo.EscritoBaseId = null;
+            ModeloSeleccionadoId = null;
+            EscritoVinculado = null;
+            VinculoGuardadoEnApi = true;
+            Gestiones.NotificarMovimientos(Context.Id);
+        }
+        catch (HttpRequestException) { Error = "No se pudo quitar el escrito. Comprobá si la asociación cambió."; }
+        finally { QuitandoEscrito = false; }
+    }
+
+    private async Task CargarModelos()
+    {
+        try
+        {
+            Modelos = (await Api.GetAsync<List<CollaboraEscritoDto>>("api/collabora/listar", Lifetime.Token) ?? [])
+                .Where(item => item.Formato is "docx" or "rtf").ToList();
+        }
+        catch (Exception) when (!Lifetime.IsCancellationRequested)
+        { Error = "No se pudieron cargar los modelos de Collabora."; }
+    }
+
+    private bool TieneCambios() => Edicion.IsModified() || Nuevos.Count > 0 || Modelo.ArchivosEliminarIds.Count > 0;
+
+    private void Alternar(int id)
+    {
+        if (!Modelo.ArchivosEliminarIds.Remove(id))
+            Modelo.ArchivosEliminarIds.Add(id);
+    }
+
+    private async Task Adjuntar(InputFileChangeEventArgs args)
+    {
+        Leyendo = true;
+        Error = null;
+        try
+        {
+            var archivos = args.GetMultipleFiles(20);
+            if (archivos.Sum(file => file.Size) + Nuevos.Sum(file => file.Contenido.LongLength) > MaxAdjuntos)
+            {
+                Error = "Los adjuntos nuevos superan 12 MiB en total.";
+                return;
+            }
+            foreach (var file in archivos)
+            {
+                using var stream = file.OpenReadStream(MaxAdjuntos, Lifetime.Token);
+                using var buffer = new MemoryStream();
+                await stream.CopyToAsync(buffer, Lifetime.Token);
+                Nuevos.Add(new() { Nombre = file.Name, TipoMime = file.ContentType, Extension = Path.GetExtension(file.Name),
+                    Contenido = buffer.ToArray(), UsuarioId = Modelo.UsuarioId });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or JSException)
+        {
+            Error = "No se pudieron leer todos los archivos seleccionados.";
+        }
+        catch (OperationCanceledException) { }
+        finally { Leyendo = false; }
+    }
+
+    private Task Guardar() => GuardarMovimiento(false);
+    private Task GuardarYAgendar() => PuedeAgendar && Edicion.Validate() ? GuardarMovimiento(true) : Task.CompletedTask;
+
+    private async Task GuardarMovimiento(bool abrirAgenda)
+    {
+        if (!Listo || Guardando || Leyendo || QuitandoEscrito ||
+            !await Gestiones.PuedeAsync(Permisos.Gestiones.Editar) || Guardando || QuitandoEscrito)
+            return;
+        Guardando = true;
+        Error = null;
+        var fecha = Modelo.Fecha;
+        var guardado = false;
+        try
+        {
+            Modelo.Fecha = HoraHelper.ToUtcFromArUnspecified(fecha);
+            Modelo.Archivos = Nuevos;
+            if (Id.HasValue)
+            {
+                // El escritor puede vincular un documento mientras el formulario está abierto.
+                var vigente = await Api.GetAsync<MovimientoDto>($"api/movimiento/{Id}", Lifetime.Token)
+                    ?? throw new HttpRequestException("Movimiento no disponible.");
+                Modelo.EscritoBaseId = vigente.EscritoBaseId;
+                await Api.ActualizarAsync(Id.Value, Modelo);
+            }
+            else Id = (await Api.CrearAsync(Modelo))?.Id ?? throw new HttpRequestException("El servidor no devolvió el movimiento.");
+            guardado = true;
+            Modelo.PreservarEscrito = true;
+            Nuevos.Clear();
+            Modelo.ArchivosEliminarIds.Clear();
+            Gestiones.NotificarMovimientos(Context.Id);
+            if (Alta && ModeloSeleccionadoId.HasValue && !Modelo.EscritoBaseId.HasValue) NuevoEscrito(Id.Value);
+            Workspace.Remove(Window);
+            if (abrirAgenda) Gestiones.AgendaEvento(gestionId: Context.Id, movimientoId: Id, titulo: Modelo.Titulo);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            if (guardado) Gestiones.NotificarMovimientos(Context.Id);
+            Error = "No se pudo confirmar el guardado. Revisá la conexión, los datos y tus permisos.";
+        }
+        finally { Modelo.Fecha = fecha; Guardando = false; }
+    }
+
+    private async Task Cancelar()
+    {
+        if (Guardando || QuitandoEscrito) return;
+        if (!TieneCambios() || await Workspace.ConfirmAsync("Cancelar edición", "¿Descartar los cambios del movimiento?", origin: Window))
+            Workspace.Remove(Window);
+    }
+
+    public void Dispose()
+    {
+        Gestiones.MovimientosCambiados -= RefrescarEscrito;
+        Window.CloseGuard.HasChanges = null;
+        Window.CloseGuard.Busy = null;
+        Lifetime.Cancel();
+        Lifetime.Dispose();
+    }
+}

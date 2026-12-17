@@ -1,0 +1,110 @@
+@namespace Xurlex.HybridUI.Workspace
+@implements IAsyncDisposable
+@inject WorkspaceWindowService Workspace
+@inject IServiceProvider Servicios
+
+@if (!PersistAcrossRoutes)
+{
+    <NavigationLock OnBeforeInternalNavigation="ConfirmNavigation" />
+}
+<div class="workspace-host">
+    <div class="workspace-stage">
+        @if (Pagina is not null)
+        {
+            <div class="workspace-page" hidden="@MostrarVentanas">@Pagina</div>
+        }
+        <div class="workspace-surfaces" hidden="@(!MostrarVentanas)">
+            @if (Workspace.Windows.All(window => window.Mode == WorkspaceMode.Minimized))
+            {
+                <div class="empty-stage">@ChildContent</div>
+            }
+            @foreach (var window in Workspace.Windows)
+            {
+                <WorkspaceWindow @key="window.Id" State="window" CloseRequested="CloseAsync" />
+            }
+        </div>
+    </div>
+    @if (Workspace.Success is { } mensaje)
+    {
+        <WorkspaceSuccessMessage @key="mensaje" Message="mensaje" />
+    }
+    <WorkspaceTaskbar VentanaActivada="VentanaActivada" />
+    <WorkspaceDialog />
+</div>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public RenderFragment? Pagina { get; set; }
+    [Parameter] public bool MostrarVentanas { get; set; } = true;
+    [Parameter] public EventCallback VentanaActivada { get; set; }
+    [Parameter] public bool PersistAcrossRoutes { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? Sesion { get; set; }
+    private readonly HashSet<Guid> PendingCloses = [];
+
+    private AuthenticationStateProvider? Proveedor;
+    protected override void OnInitialized()
+    {
+        Workspace.Changed += Render;
+        Proveedor = Servicios.GetService(typeof(AuthenticationStateProvider)) as AuthenticationStateProvider;
+        if (Proveedor is not null) Proveedor.AuthenticationStateChanged += AlCambiarAutorizacion;
+    }
+
+    private void AlCambiarAutorizacion(Task<AuthenticationState> estado) =>
+        _ = InvokeAsync(async () => RevisarVentanas(await estado));
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Sesion is not null) RevisarVentanas(await Sesion);
+    }
+
+    private void RevisarVentanas(AuthenticationState estado)
+    {
+        var actor = estado.User;
+        var restringidas = Workspace.Windows.Where(w =>
+            PermisosWorkspace.Requisitos(w.Descriptor).Consulta is { } permiso &&
+            (actor.Identity?.IsAuthenticated != true || !actor.HasClaim("Permiso", permiso))).ToArray();
+        foreach (var ventana in restringidas) Workspace.Remove(ventana);
+        if (restringidas.Length > 0)
+            Workspace.Informar("Se cerraron las ventanas cuya consulta ya no está autorizada.", null, WorkspaceNoticeKind.Restricted);
+    }
+    private void Render() => _ = InvokeAsync(StateHasChanged);
+
+    private static bool HasChanges(WorkspaceWindowState window) => window.CloseGuard.HasChanges?.Invoke() == true;
+
+    private async Task CloseAsync(WorkspaceWindowState window)
+    {
+        if (window.CloseGuard.Busy?.Invoke() == true || !PendingCloses.Add(window.Id))
+            return;
+
+        try
+        {
+            if (HasChanges(window))
+            {
+                var confirmed = window.Descriptor.Module == "collabora"
+                    ? await Workspace.ConfirmAsync("Cerrar editor de escritos",
+                        "Los cambios que no hayas guardado podrían perderse. ¿Deseás cerrar el editor?",
+                        "Cerrar editor", TimeSpan.FromMinutes(2), origin: window)
+                    : await Workspace.ConfirmAsync("Cerrar ventana", "¿Cerrar la ventana y descartar los cambios?", origin: window);
+                if (!confirmed) return;
+            }
+            Workspace.Remove(window);
+        }
+        finally { PendingCloses.Remove(window.Id); }
+    }
+
+    private async Task ConfirmNavigation(LocationChangingContext context)
+    {
+        if (Workspace.Windows.Any(window => window.CloseGuard.Busy?.Invoke() == true) ||
+            (Workspace.Windows.Any(HasChanges) &&
+             !await Workspace.ConfirmAsync("Salir del espacio de trabajo", "¿Descartar los cambios pendientes?")))
+            context.PreventNavigation();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Workspace.Changed -= Render;
+        if (Proveedor is not null) Proveedor.AuthenticationStateChanged -= AlCambiarAutorizacion;
+        Workspace.Clear();
+        return ValueTask.CompletedTask;
+    }
+}

@@ -109,7 +109,7 @@ builder.Services.AddServerSideBlazor()
 
 //Esto para usar en cada consulta http el token
 //  Cambiá a Singleton y eliminá cualquier registro previo de ITokenStore
-builder.Services.AddSingleton<ITokenStore, MemoryTokenStore>();
+builder.Services.AddScoped<ITokenStore, MemoryTokenStore>();
 
 // El handler puede ser transient o scoped; transient está bien
 builder.Services.AddTransient<JwtAuthorizationMessageHandler>();
@@ -182,7 +182,7 @@ builder.Services.AddTransient<JwtAuthorizationMessageHandler>();
 //    var cfg = provider.GetRequiredService<ConfigService>();
 //    client.BaseAddress = new Uri(cfg.ServidorBackendUrl);
 //})
-//    .AddHttpMessageHandler<JwtAuthorizationMessageHandler>();
+//    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false });
 
 
 ///////CAMBIOS////
@@ -234,7 +234,7 @@ builder.Services.AddHttpClient("Api", (sp, client) =>
     //  AUMENTAR TIMEOUT PARA LLAMADAS LARGAS COMO LA SINCRONIZACIÓN DEXTRA
     client.Timeout = TimeSpan.FromMinutes(5); // o el valor que prefieras
 })
-.AddHttpMessageHandler<JwtAuthorizationMessageHandler>();
+.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false });
 // Transporte sin identidad. El cliente legacy "Api" sigue disponible.
 builder.Services.AddHttpClient("ApiTransport", (sp, client) =>
 {
@@ -247,6 +247,7 @@ builder.Services.AddHttpClient("ApiTransport", (sp, client) =>
     UseCookies = false,
     AllowAutoRedirect = false
 });
+builder.Services.AddScoped<Xurlex.HybridUI.Workspace.ActualizacionAutorizacion>();
 builder.Services.AddScoped<IApiRequestSender, ApiRequestSender>();
 
 
@@ -298,6 +299,7 @@ builder.Services.AddScoped<GoogleService>();
 builder.Services.AddScoped<CondicionIvaService>();
 
 builder.Services.AddScoped<PersonaService>();
+builder.Services.AddScoped<Xurlex.HybridUI.IInterfazXurlex, IurixBlazor.Services.InterfazWebXurlex>();
 
 builder.Services.AddScoped<DistribucionHonorarioService>();
 
@@ -369,6 +371,7 @@ builder.Services.AddScoped<EscritoMovimientoService>();
 builder.Services.AddScoped<ProcuracionService>();
 
 builder.Services.AddScoped<DextraService>();
+builder.Services.AddScoped<DextraV2Client>();
 
 builder.Services.AddScoped<CollaboraService>();
 
@@ -389,11 +392,19 @@ builder.Services.AddSingleton<MovimientoTemporalService>();
 
 // La forma correcta de registrarlo
 builder.Services.AddScoped<WindowService>();
+builder.Services.AddScoped<Xurlex.HybridUI.Agenda.AgendaV2Client>();
+builder.Services.AddScoped<Xurlex.HybridUI.Workspace.WorkspaceWindowService>();
+builder.Services.AddScoped<IurixBlazor.Services.GestionesWorkspace>();
+builder.Services.AddScoped<IurixBlazor.Services.MovimientoContextoV2Service>();
+builder.Services.AddScoped<IurixBlazor.Services.GestionCatalogos>();
+builder.Services.AddSingleton(new IurixBlazor.Services.GestionesExtensiones(
+    typeof(IurixBlazor.Pages.PartesModal),
+    typeof(IurixBlazor.Components.Movimientos.MovimientoEditorHybrid)));
 
 builder.Services.AddScoped<DeviceService>();
 
 
-builder.Services.AddSingleton<PersonaEventService>();
+builder.Services.AddScoped<PersonaEventService>();
 
 builder.Services.AddScoped<InformeHonorariosService>();
 
@@ -413,7 +424,7 @@ builder.Services.AddScoped<ProcesoListadoService>();
 
 
 builder.Services.AddScoped<AuthenticationStateProvider, CustomAuthenticationStateProvider>();
-builder.Services.AddAuthorizationCore();
+builder.Services.AddAuthorizationCore(IurixBlazor.Shared.Helpers.PoliticasHybridUI.Registrar);
 
 
 
@@ -462,6 +473,11 @@ builder.Services.AddControllers();
 
 
 
+
+builder.Services.AddHttpClient("ActivacionLicencia")
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+
+builder.Services.AddScoped<IHttpClientFactory, CircuitHttpClientFactory>();
 
 var app = builder.Build();
 

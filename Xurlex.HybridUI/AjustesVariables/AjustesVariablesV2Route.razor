@@ -1,0 +1,23 @@
+@page "/ajustes-variables-v2"
+@namespace Xurlex.HybridUI.AjustesVariables
+@using Xurlex.HybridUI.Workspace
+@layout AdminLayout
+@attribute [Authorize(Policy = AjustesApi.Ver)]
+@inject WorkspaceWindowService Workspace
+
+<PageTitle>Ajustes Variables V2</PageTitle>
+
+@code {
+    protected override void OnInitialized() => AbrirListado(Workspace);
+
+    public static void AbrirListado(WorkspaceWindowService workspace) =>
+        workspace.Open(new("ajustes-variables-v2", null, "Ajustes Variables V2", typeof(AjustesVariablesListado), StartMaximized: true));
+
+    internal static void AbrirFicha(WorkspaceWindowService workspace, int id, Func<Task> refrescar, string modo)
+    {
+        var ventana = workspace.Open(new("ajuste-variable-ficha", id.ToString(), id == 0 ? "Nueva variable" : $"Variable #{id}", typeof(AjusteVariableFicha),
+            new Dictionary<string, object> { [nameof(AjusteVariableFicha.Id)] = id, [nameof(AjusteVariableFicha.Refrescar)] = refrescar }, InitialWidth: 760));
+        if (modo.Length > 0)
+            workspace.UpdateParameters(ventana, nameof(AjusteVariableFicha.Accion), new AjusteVariableFicha.SolicitudModo(Guid.NewGuid(), modo));
+    }
+}

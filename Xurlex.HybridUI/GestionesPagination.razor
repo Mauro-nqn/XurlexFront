@@ -1,0 +1,28 @@
+@namespace IurixBlazor.Components.Gestiones
+@using System.Globalization
+<nav class="pagination-bar" aria-label="Paginación de gestiones">
+    <div class="summary" role="status">Mostrando @(Total == 0 ? "0" : Format((Page - 1) * PageSize + 1))–@Format(Math.Min(Page * PageSize, Total)) de @Format(Total)</div>
+    <div class="page-size"><label for="gestion-page-size">Por página</label>
+        <select id="gestion-page-size" value="@PageSize" @onchange="SizeChanged" disabled="@Busy"><option value="25">25</option><option value="50">50</option><option value="100">100</option></select>
+    </div>
+    <div class="pages">
+        <button type="button" disabled="@(Busy || Page <= 1)" @onclick="() => OnPage.InvokeAsync(Page - 1)" aria-label="Página anterior"><i class="bi bi-chevron-left" aria-hidden="true"></i><span>Anterior</span></button>
+        @foreach (var number in PageNumbers)
+        {
+            <button type="button" class="@(number == Page ? "current" : "")" aria-current="@(number == Page ? "page" : null)" aria-label="Página @number" disabled="@(Busy || number == Page)" @onclick="() => OnPage.InvokeAsync(number)">@number</button>
+        }
+        <button type="button" disabled="@(Busy || Page >= Pages)" @onclick="() => OnPage.InvokeAsync(Page + 1)" aria-label="Página siguiente"><span>Siguiente</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+    </div>
+</nav>
+@code {
+    [Parameter] public int Page { get; set; } = 1;
+    [Parameter] public int PageSize { get; set; } = 25;
+    [Parameter] public int Total { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<int> OnPage { get; set; }
+    [Parameter] public EventCallback<int> OnPageSize { get; set; }
+    private int Pages => Math.Max(1, (int)Math.Ceiling(Total / (double)PageSize));
+    private IEnumerable<int> PageNumbers => Enumerable.Range(Math.Max(1, Math.Min(Page - 2, Pages - 4)), Math.Min(5, Pages));
+    private static string Format(int value) => value.ToString("N0", CultureInfo.GetCultureInfo("es-AR"));
+    private Task SizeChanged(ChangeEventArgs e) => int.TryParse(e.Value?.ToString(), out var n) && n is 25 or 50 or 100 ? OnPageSize.InvokeAsync(n) : Task.CompletedTask;
+}

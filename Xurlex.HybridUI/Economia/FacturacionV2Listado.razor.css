@@ -1,0 +1,21 @@
+.facturacion-listado { display:flex; flex-direction:column; height:100%; min-height:0; min-width:0; padding:.65rem; gap:.55rem; font-size:.87rem; }
+.facturacion-listado > header { display:flex; justify-content:space-between; align-items:center; padding-bottom:.45rem; border-bottom:1px solid #d7e2ee; }
+.facturacion-listado > header h2 { font-size:1.15rem; color:#213c57; margin:0; }
+.facturacion-listado .documento-filtros { display:flex; flex-wrap:wrap; align-items:end; gap:.4rem .6rem; }
+.facturacion-listado .documento-filtros .campo-buscar { flex:1 1 13rem; }
+.facturacion-listado .documento-filtros label:not(.campo-buscar) { flex:0 1 8rem; min-width:6rem; }
+.facturacion-listado .documento-cuerpo { flex:1 1 auto; min-height:3rem; overflow:auto; }
+.facturacion-listado .documento-cuerpo thead th { position:sticky; top:0; background:#eaf1f7; color:#213c57; white-space:nowrap; z-index:1; }
+.facturacion-listado .documento-cuerpo th,.facturacion-listado .documento-cuerpo td { padding:.4rem .55rem; }
+.facturacion-listado footer { display:flex; gap:.5rem; align-items:center; margin-top:auto; }
+.facturacion-listado table { margin-bottom:0; }
+.facturacion-listado th[scope=row] { min-width:7rem; overflow-wrap:anywhere; }
+.facturacion-listado td:nth-child(7) { min-width:7rem; overflow-wrap:anywhere; }
+.indicador { display:inline-flex; align-items:center; gap:.25rem; margin:0; font-size:.85rem; }
+.sin-indicador { color:#596b7d; }
+.acciones-fila { display:flex; gap:.25rem; align-items:center; }
+.acciones-celda { width:1%; white-space:nowrap; position:relative; }
+.dropdown { position: relative; overflow: visible; }
+.dropdown .dropdown-menu { overflow: visible; }
+.acciones-detalle .acciones-fila { justify-content:flex-end; flex-wrap:wrap; }
+.acciones-detalle td { background:#f4f8fc; }

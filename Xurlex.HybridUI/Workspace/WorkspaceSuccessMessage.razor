@@ -1,0 +1,43 @@
+@namespace Xurlex.HybridUI.Workspace
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<div class="alert @Clase py-1 px-2 mb-0 d-flex justify-content-between align-items-center"
+     style="@(Origin is null ? null : "position:absolute;bottom:.65rem;left:.65rem;right:.65rem;z-index:5")" role="@(Message.Kind == WorkspaceNoticeKind.Error ? "alert" : "status")">
+    <span>@Message.Text</span>
+    <button type="button" class="btn-close" aria-label="Cerrar mensaje" @onclick="Cerrar"></button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public WorkspaceSuccess Message { get; set; } = default!;
+    [Parameter] public WorkspaceWindowState? Origin { get; set; }
+
+    private readonly CancellationTokenSource _vida = new();
+
+    private string Clase => Message.Kind switch
+    {
+        WorkspaceNoticeKind.Success => "alert-success",
+        WorkspaceNoticeKind.Error => "alert-danger",
+        WorkspaceNoticeKind.Warning or WorkspaceNoticeKind.Restricted => "alert-warning",
+        _ => "alert-info"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Message.Kind != WorkspaceNoticeKind.Success) return;
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3), _vida.Token);
+            Cerrar();
+        }
+        catch (OperationCanceledException) when (_vida.IsCancellationRequested) { }
+    }
+
+    private void Cerrar() => Workspace.CerrarMensaje(Message, Origin);
+
+    public void Dispose()
+    {
+        _vida.Cancel();
+        _vida.Dispose();
+    }
+}

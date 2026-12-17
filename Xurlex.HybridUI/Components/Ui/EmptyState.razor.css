@@ -1,0 +1,4 @@
+.empty { text-align: center; padding: 3rem 1rem; color: #607084; }
+.empty > i { font-size: 1.8rem; color: #8b9bad; }
+h2 { font-size: 1rem; color: #34465b; margin: .75rem 0 .4rem; }
+p { font-size: .85rem; margin-bottom: .8rem; }

@@ -1,0 +1,157 @@
+@namespace Xurlex.HybridUI.Workspace
+@implements IAsyncDisposable
+@inject WorkspaceWindowService Workspace
+@inject IJSRuntime JS
+@inject Microsoft.Extensions.Logging.ILogger<WorkspaceWindow> Logger
+@using Microsoft.Extensions.Logging
+
+<div class="window-layer" style="z-index:@State.Z" hidden="@(State.Mode == WorkspaceMode.Minimized)">
+    <section @ref="_surface" class="window-surface @(State.Mode == WorkspaceMode.Maximized ? "maximized" : "")"
+             style="@Geometry" aria-label="@State.Descriptor.Title"
+             @onpointerdown="Activate" @onfocusin="Activate">
+        <header class="window-heading @(Workspace.Active == State ? "active" : "")">
+            <div class="window-title" title="@State.Descriptor.Title" data-workspace-drag @ondblclick="ToggleMaximize">
+                <i class="bi bi-window" aria-hidden="true"></i> @State.Descriptor.Title
+            </div>
+            <div class="window-actions">
+                <button type="button" title="Minimizar" aria-label="Minimizar" @onclick="Minimize"><i class="bi bi-dash-lg" aria-hidden="true"></i></button>
+                <button type="button" title="@MaxLabel" aria-label="@MaxLabel" @onclick="ToggleMaximize">
+                    <i class="bi @(State.Mode == WorkspaceMode.Maximized ? "bi-window-stack" : "bi-square")" aria-hidden="true"></i>
+                </button>
+                <button type="button" title="Cerrar" aria-label="Cerrar" @onclick="() => CloseRequested.InvokeAsync(State)"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+            </div>
+        </header>
+        <div class="window-body" inert="@(Workspace.ConfirmationFor(State) is not null)">
+            @if (VerificandoSesion)
+            { <p class="m-2" role="status">Verificando sesión y permisos…</p> }
+            else if (!PuedeConsultar)
+            {
+                <p class="alert alert-warning m-2" role="status">@MensajeSesion</p>
+            }
+            @if (PuedeConsultar)
+            {
+                @if (!PuedeModificar)
+                {
+                    <p class="alert alert-warning m-2" role="alert">Se retiró el permiso para modificar. Los cambios de esta ficha no se pueden guardar.</p>
+                }
+                <div class="workspace-content" hidden="@VerificandoSesion" inert="@(VerificandoSesion || !PuedeModificar)">
+                    <ErrorBoundary>
+                        <ChildContent>
+                            <CascadingValue Value="State" IsFixed="true">
+                                <DynamicComponent Type="State.Descriptor.Component" Parameters="State.Parameters" />
+                            </CascadingValue>
+                        </ChildContent>
+                        <ErrorContent>
+                            <div class="alert alert-danger m-2" role="alert">
+                                <p>No se pudo cargar esta ventana. Podés cerrarla y seguir trabajando.</p>
+                                <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => CloseRequested.InvokeAsync(State)">Cerrar ventana</button>
+                            </div>
+                        </ErrorContent>
+                    </ErrorBoundary>
+                </div>
+            }
+        </div>
+        @if (State.Success is { } mensaje)
+        {
+            <WorkspaceSuccessMessage @key="mensaje" Message="mensaje" Origin="State" />
+        }
+        <WorkspaceDialog Origin="State" />
+        <span class="resize-grip" data-workspace-resize aria-hidden="true"></span>
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public WorkspaceWindowState State { get; set; } = default!;
+    [Parameter] public EventCallback<WorkspaceWindowState> CloseRequested { get; set; }
+
+    [CascadingParameter] private Task<AuthenticationState>? Sesion { get; set; }
+    private bool PuedeConsultar, PuedeModificar, VerificandoSesion = true;
+    private int RevisionSesion;
+    private string MensajeSesion = "El acceso a esta ventana ya no está autorizado.";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var revision = ++RevisionSesion;
+        var (consulta, escritura) = PermisosWorkspace.Requisitos(State.Descriptor);
+        VerificandoSesion = Sesion is { IsCompleted: false };
+        System.Security.Claims.ClaimsPrincipal? actor = null;
+        try { if (Sesion is { } sesion) actor = (await sesion).User; }
+        catch (OperationCanceledException)
+        {
+            if (revision == RevisionSesion && !_disposed)
+            {
+                VerificandoSesion = false;
+                PuedeConsultar = PuedeModificar = false;
+            }
+            return;
+        }
+        if (_disposed || revision != RevisionSesion) return;
+        VerificandoSesion = false;
+        bool Tiene(string? permiso) => permiso is null ||
+            actor?.Identity?.IsAuthenticated == true && actor.HasClaim("Permiso", permiso);
+        MensajeSesion = actor?.FindFirst("Xurlex.EstadoSesion")?.Value switch
+        {
+            "Cerrando" => "Cerrando sesión…",
+            "Vencida" => "La sesión venció. Volvé a iniciar sesión.",
+            "SinSesion" => "Iniciá sesión para abrir esta ventana.",
+            _ => "El acceso a esta ventana ya no está autorizado."
+        };
+        PuedeConsultar = Tiene(consulta);
+        if (State.Descriptor.Module is "facturacion-v2" or "facturacion-nueva-v2")
+            Logger.LogInformation("[FACTURACION-V2] Ventana={Ventana} componente={Componente} permiso={Permiso} autorizado={Autorizado}",
+                State.Id, State.Descriptor.Component.Name, consulta, PuedeConsultar);
+        PuedeModificar = Tiene(escritura) && (State.Descriptor.Module != "facturacion-nueva-v2" ||
+            Tiene(IurixBlazor.Shared.Helpers.Permisos.CuentasCorrientes.Ver));
+        if (!PuedeConsultar || !PuedeModificar) Workspace.CancelConfirmation(State);
+    }
+
+    private ElementReference _surface;
+    private IJSObjectReference? _module;
+    private DotNetObjectReference<WorkspaceWindow>? _reference;
+    private bool _disposed;
+
+    private string Geometry => $"--x:{State.X}px;--y:{State.Y}px;--w:{State.Width}px;--h:{State.Height}px";
+    private string MaxLabel => State.Mode == WorkspaceMode.Maximized ? "Restaurar" : "Maximizar";
+    private void Activate() => Workspace.Activate(State);
+    private void Minimize() => Workspace.Minimize(State);
+    private void ToggleMaximize() => Workspace.ToggleMaximize(State);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        try
+        {
+            var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Xurlex.HybridUI/js/workspace.js");
+            if (_disposed)
+            {
+                await module.DisposeAsync();
+                return;
+            }
+            _module = module;
+            _reference = DotNetObjectReference.Create(this);
+            await module.InvokeVoidAsync("attach", _surface, _reference);
+        }
+        catch (JSDisconnectedException) { }
+        catch (OperationCanceledException) when (_disposed) { }
+    }
+
+    [JSInvokable]
+    public void CommitBounds(int x, int y, int width, int height) => Workspace.SetBounds(State, x, y, width, height);
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        _reference?.Dispose();
+        if (_module is null)
+            return;
+        try
+        {
+            await _module.InvokeVoidAsync("detach", _surface);
+            await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+        catch (OperationCanceledException) { }
+    }
+}

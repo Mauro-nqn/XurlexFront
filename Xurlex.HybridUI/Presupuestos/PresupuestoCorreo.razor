@@ -1,0 +1,157 @@
+@namespace Xurlex.HybridUI.Presupuestos
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<section class="correo-presupuesto">
+    <header><h2>Enviar presupuesto #@Id</h2></header>
+    @if (Error is not null) { <p class="alert alert-warning" role="alert">@Error</p> }
+    @if (Exito is not null) { <p class="alert alert-success" role="status">@Exito</p> }
+    <div class="correo-contenido">
+        @if (Datos is { } datos)
+        {
+            <fieldset disabled="@(Ocupado || Exito is not null)">
+                @if (datos.Destinatarios is { Length: > 1 } registrados)
+                {
+                    <label>Correos registrados
+                        <select class="form-select form-select-sm" value="@(registrados.Contains(Destino) ? Destino : "")"
+                                @onchange="SeleccionarDestino">
+                            <option value="">Ingresar otro correo</option>
+                            @foreach (var d in registrados) { <option value="@d">@d</option> }
+                        </select>
+                    </label>
+                }
+                <label>Destinatario <input class="form-control form-control-sm" type="email" maxlength="254" @bind="Destino" @bind:event="oninput" /></label>
+                <label>Asunto <input class="form-control form-control-sm" maxlength="250" @bind="Asunto" /></label>
+                <label>Mensaje <textarea class="form-control form-control-sm" rows="6" maxlength="8000" @bind="Mensaje"></textarea></label>
+            </fieldset>
+            <div class="d-flex gap-2 align-items-center flex-wrap">
+                <strong>Adjunto</strong> <span>Presupuesto_@(Id).pdf</span>
+                <button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="VistaPreviaAsync">@(Pdf is null ? "Ver PDF para el cliente" : "Cerrar vista previa")</button>
+            </div>
+            @if (datos.HistoricoAmbiguo)
+            {
+                <label><input type="checkbox" @bind="Revisado" disabled="@Ocupado" />
+                    Confirmo que las observaciones históricas quedan fuera del adjunto.</label>
+            }
+            @if (Pdf is not null)
+            {
+                <iframe title="PDF para el cliente" src="@($"data:application/pdf;base64,{Pdf}")"></iframe>
+            }
+            @if (datos.Historial.Length > 0)
+            {
+                <details><summary>Historial de envío</summary>
+                    <ul>
+                        @foreach (var evento in datos.Historial)
+                        {
+                            <li>@PresupuestosV2Api.FechaEnvioVisible(evento.FechaUtc) · @evento.Operacion · @(evento.Usuario ?? $"Usuario #{evento.ActorId}") @evento.Destinatario @evento.Medio</li>
+                        }
+                    </ul>
+                </details>
+            }
+        }
+    </div>
+    <footer>
+        <button class="btn btn-sm btn-primary" disabled="@(!ListoParaEnviar)" @onclick="EnviarAsync">Enviar</button>
+        <button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="Cerrar">@(Exito is null ? "Cancelar" : "Cerrar")</button>
+    </footer>
+</section>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private readonly CancellationTokenSource Vida = new();
+    private PresupuestosV2Api Api => new(Sender);
+    private CorreoPresupuesto? Datos;
+    private string Destino = "", Asunto = "", Mensaje = "";
+    private string? Error, Exito, Pdf, DocumentoRevision;
+    private bool Revisado;
+    private bool ListoParaEnviar => Datos?.PuedeEnviar == true && !string.IsNullOrWhiteSpace(Destino) &&
+        (!Datos.HistoricoAmbiguo || Revisado) && !Ocupado && Exito is null;
+    private bool Ocupado, RevisarAntesDeRepetir;
+    private Guid SolicitudId = Guid.NewGuid();
+
+    private void SeleccionarDestino(ChangeEventArgs e) => Destino = e.Value?.ToString() ?? "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Ventana is not null) Ventana.CloseGuard.Busy = () => Ocupado;
+        await RecargarAsync(inicial: true);
+    }
+
+    private async Task RecargarAsync(bool inicial = false)
+    {
+        try
+        {
+            Datos = await Api.PrepararCorreoAsync(Id, Vida.Token);
+            if (inicial) { Destino = Datos.Destinatario ?? ""; Asunto = Datos.Asunto; Mensaje = Datos.Cuerpo; }
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        { if (inicial) Error = PresupuestosV2Api.Mensaje(ex, "No se pudo preparar el correo."); }
+    }
+
+    private async Task VistaPreviaAsync()
+    {
+        if (Ocupado) return;
+        if (Pdf is not null) { Pdf = null; return; }
+        Ocupado = true;
+        try
+        {
+            var documento = await Api.PdfAsync(Id, Vida.Token, cliente: true);
+            Pdf = Convert.ToBase64String(documento.Bytes);
+            DocumentoRevision = documento.Revision;
+
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (HttpRequestException ex) { Error = PresupuestosV2Api.Mensaje(ex, "No se pudo abrir el adjunto."); }
+        finally { Ocupado = false; }
+    }
+
+    private async Task EnviarAsync()
+    {
+        if (!ListoParaEnviar || Datos is null) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            var reenvio = Datos.Reenvio || RevisarAntesDeRepetir;
+            if (reenvio && !await Workspace.ConfirmAsync("Confirmar reenvío",
+                "Verificá el resultado del intento anterior antes de reenviar. El cliente podría recibir una copia adicional.",
+                "Reenviar", origin: Ventana, destructive: false)) return;
+            if (!reenvio && !await Workspace.ConfirmAsync("Confirmar envío",
+                $"Se enviará Presupuesto_{Id}.pdf a {Destino.Trim()}.", "Enviar", origin: Ventana, destructive: false)) return;
+            DocumentoRevision ??= (await Api.PdfAsync(Id, Vida.Token, cliente: true)).Revision;
+            Exito = await Api.EnviarAsync(Id, new(SolicitudId, Destino.Trim(), Asunto, Mensaje, reenvio, DocumentoRevision, Revisado), Vida.Token);
+            PresupuestosV2Route.NotificarEnvio(Workspace, Id);
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (ValidacionPresupuestoException ex)
+        {
+            Error = ex.Message;
+            SolicitudId = Guid.NewGuid();
+            DocumentoRevision = null;
+            Pdf = null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            RevisarAntesDeRepetir = true;
+            Error = PresupuestosV2Api.Mensaje(ex, "No se pudo confirmar el resultado. Consultá el historial antes de repetir.");
+        }
+        finally
+        {
+            if (!Vida.IsCancellationRequested) await RecargarAsync();
+            Ocupado = false;
+        }
+    }
+
+    private void Cerrar() { if (!Ocupado && Ventana is { } ventana) Workspace.Remove(ventana); }
+    public void Dispose()
+    {
+        if (Ventana is not null) Ventana.CloseGuard.Busy = null;
+        Vida.Cancel();
+        Vida.Dispose();
+    }
+}

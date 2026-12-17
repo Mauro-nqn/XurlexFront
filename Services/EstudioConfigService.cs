@@ -1,4 +1,4 @@
-﻿using IurixBlazor.Pages;
+using IurixBlazor.Pages;
 using IurixBlazor.Shared.Config;
 using IurixBlazor.Shared.Dtos;
 using System.Net.Http;
@@ -64,7 +64,7 @@ public class EstudioConfigService
         fileContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         content.Add(fileContent, "archivo", fileName);
 
-        var resp = await _http.PostAsync("api/estudio-config/logo", content);
+        var resp = await _http.PostAsync("api/estudioconfig/logo", content);
         resp.EnsureSuccessStatusCode();
     }
 }

@@ -1,0 +1,15 @@
+@namespace Xurlex.HybridUI.Roles
+@page "/admin/roles-v2"
+@attribute [Authorize(Policy = "Roles.Ver")]
+@layout AdminLayout
+@using Xurlex.HybridUI.Workspace
+@inject WorkspaceWindowService Workspace
+
+<PageTitle>Roles y permisos V2</PageTitle>
+
+@code {
+    protected override void OnInitialized() => Abrir();
+    private void Abrir() => AbrirEn(Workspace);
+    public static void AbrirEn(WorkspaceWindowService workspace) =>
+        workspace.Open(new("roles-v2", null, "Roles y permisos V2", typeof(RolesV2Panel), StartMaximized: true));
+}

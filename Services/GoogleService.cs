@@ -1,4 +1,4 @@
-﻿using IurixBlazor.Pages;
+using IurixBlazor.Pages;
 using IurixBlazor.Shared.Config;
 using IurixBlazor.Shared.Dtos;
 using Microsoft.JSInterop;
@@ -247,12 +247,7 @@ namespace IurixBlazor.Services
 
             if (estado.Expira == null || estado.Expira <= DateTimeOffset.UtcNow.Add(skew))
             {
-                var (ok, raw) = await RefrescarTokenDebugAsync(usuarioId);
-                if (!ok)
-                {
-                    //Console.WriteLine($"[GOOGLE REFRESH FAIL] usuarioId={usuarioId} raw={raw}");
-                    await _js.InvokeVoidAsync("console.error", $"[GOOGLE REFRESH FAIL] {raw}");
-                }
+                var (ok, _) = await RefrescarTokenDebugAsync(usuarioId);
                 return ok;
             }
 

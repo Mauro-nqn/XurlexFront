@@ -1,0 +1,26 @@
+@namespace Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Presupuestos
+
+<div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+        <thead class="table-light"><tr><th>Fecha</th><th>Comprobante / concepto</th><th class="text-end">Original</th><th class="text-end">Imputado</th><th class="text-end">Pendiente</th><th>A imputar</th></tr></thead>
+        <tbody>
+        @foreach (var cargo in Cargos)
+        {
+            <tr @key="cargo.Id">
+                <td class="text-nowrap">@cargo.Fecha.ToString("dd/MM/yyyy")</td>
+                <td><strong>@cargo.Comprobante</strong><div>@(cargo.Detalle ?? $"Movimiento #{cargo.Id}")</div></td>
+                <td class="text-end text-nowrap">@PresupuestosV2Api.Importe(cargo.Importe)</td>
+                <td class="text-end text-nowrap">@PresupuestosV2Api.Importe(cargo.Importe - cargo.Saldo)</td>
+                <td class="text-end text-nowrap">@PresupuestosV2Api.Importe(cargo.Saldo)</td>
+                <td>@CeldaImporte(cargo)</td>
+            </tr>
+        }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<CargoReciboPendiente> Cargos { get; set; } = [];
+    [Parameter, EditorRequired] public RenderFragment<CargoReciboPendiente> CeldaImporte { get; set; } = default!;
+}

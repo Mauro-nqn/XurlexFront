@@ -1,0 +1,7 @@
+﻿.usuario-ficha { display:flex; flex-direction:column; height:100%; min-height:0; gap:.5rem; padding:.65rem; }
+.usuario-solapas { flex:none; }
+.usuario-solapas button { font-size:.85rem; padding:.4rem .55rem; }
+.usuario-cuerpo { flex:1; min-height:0; overflow:auto; padding:.15rem .25rem; }
+.usuario-acceso { flex:1; min-height:0; }
+.usuario-pie { flex:none; }
+.usuario-ficha [hidden] { display:none !important; }

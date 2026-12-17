@@ -1,0 +1,6 @@
+.workspace-taskbar { display:flex; gap:.4rem; align-items:center; padding:.38rem .55rem; min-height:42px; min-width:0; border-top:1px solid #c9d7e5; background:#f6f8fb; overflow-x:auto; scrollbar-width:thin; overscroll-behavior-inline:contain; }
+.taskbar-label { color:#536980; font-size:.72rem; white-space:nowrap; margin-right:.3rem; }
+.workspace-task-item { flex:0 0 auto; max-width:215px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.78rem; padding:.3rem .55rem; border:1px solid #d7e0eb; border-radius:5px; background:white; color:#29425f; }
+.workspace-task-item[data-window-status="active"] { border-color:#96bce7; background:#e2efff; font-weight:650; }
+.workspace-task-item[data-window-status="minimized"] { border-style:dashed; background:#edf1f5; color:#4f657e; }
+.workspace-task-item:focus-visible { outline:2px solid #0b5ed7; outline-offset:1px; }

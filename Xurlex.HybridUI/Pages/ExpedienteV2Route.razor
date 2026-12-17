@@ -1,0 +1,30 @@
+@namespace IurixBlazor.Pages
+@page "/gestiones-v2/{GestionId:int}"
+@page "/gestiones-v2/{GestionId:int}/{Section}"
+@attribute [Authorize(Policy = "Gestiones.Ver")]
+@layout AdminLayout
+@inject IurixBlazor.Services.GestionesWorkspace Gestiones
+
+
+@code {
+    [Parameter] public int GestionId { get; set; }
+    [Parameter] public string? Section { get; set; }
+    [SupplyParameterFromQuery(Name = "page")] public string? Page { get; set; }
+    [SupplyParameterFromQuery(Name = "pageSize")] public string? PageSize { get; set; }
+    [SupplyParameterFromQuery(Name = "q")] public string? Query { get; set; }
+
+    public override Task SetParametersAsync(ParameterView parameters)
+    {
+        Section = parameters.TryGetValue<string>(nameof(Section), out var value) ? value : null;
+        return base.SetParametersAsync(parameters);
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (await Gestiones.PuedeAsync(Permisos.Gestiones.Ver))
+            Gestiones.Expediente(GestionId, Section ?? "resumen", routeRequest: new(
+                int.TryParse(Page, out var page) && page > 0 ? page : 1,
+                int.TryParse(PageSize, out var size) && size is 25 or 50 or 100 ? size : 25,
+                Query?.Trim(), Guid.NewGuid()));
+    }
+}

@@ -151,6 +151,14 @@
                     @onclick="BuscarGestiones">
                 <i class="bi bi-search"></i> Buscar
             </button>
+
+            <select class="form-select mt-2"
+                    value="@TamanoPagina"
+                    @onchange="AlCambiarTamanoPagina">
+                <option value="25">25 por página</option>
+                <option value="50">50 por página</option>
+                <option value="100">100 por página</option>
+            </select>
         </div>
     }
     else
@@ -213,19 +221,47 @@
                 <i class="bi bi-search fs-6"></i> Buscar
             </button>
 
+            <div>
+                <label>Por página</label>
+                <select class="form-select"
+                        value="@TamanoPagina"
+                        @onchange="AlCambiarTamanoPagina">
+                    <option value="25">25</option>
+                    <option value="50">50</option>
+                    <option value="100">100</option>
+                </select>
+            </div>
+
         </div>
     }
 
 
 
 
-    @if (Gestiones == null)
+@*     @if (Gestiones == null)
     {
         <p>Cargando...</p>
     }
     else if (!Gestiones.Any())
     {
         <p>No hay gestiones registradas.</p>
+    }
+    else
+    { *@
+
+
+    @if (CargandoGestiones && !Gestiones.Any())
+    {
+        <div class="text-center py-3">
+            <div class="spinner-border spinner-border-sm me-2"
+                 role="status">
+            </div>
+            Cargando gestiones...
+        </div>
+    }
+    else if (!Gestiones.Any())
+    {
+        <p class="text-muted">No hay gestiones registradas.</p>
     }
     else
     {
@@ -567,6 +603,43 @@
         }
 
 
+    }
+
+    @if (TotalGestiones > 0)
+    {
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
+
+            <div class="text-muted small">
+                Mostrando
+                @(((PaginaActual - 1) * TamanoPagina) + 1)
+                -
+                @(Math.Min(PaginaActual * TamanoPagina, TotalGestiones))
+                de
+                @TotalGestiones
+            </div>
+
+            <div class="d-flex align-items-center gap-2">
+
+                <button class="btn btn-sm btn-outline-secondary"
+                        disabled="@(!TienePaginaAnterior || CargandoGestiones)"
+                        @onclick="PaginaAnterior">
+                    ‹ Anterior
+                </button>
+
+                <span class="small">
+                    Página <strong>@PaginaActual</strong>
+                    de <strong>@TotalPaginas</strong>
+                </span>
+
+                <button class="btn btn-sm btn-outline-secondary"
+                        disabled="@(!TienePaginaSiguiente || CargandoGestiones)"
+                        @onclick="PaginaSiguiente">
+                    Siguiente ›
+                </button>
+
+            </div>
+
+        </div>
     }
 </div>
 

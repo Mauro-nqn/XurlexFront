@@ -189,6 +189,8 @@ public class CustomAuthenticationStateProvider : AuthenticationStateProvider
 {
     private readonly IJSRuntime _js;
     private readonly ITokenStore _tokenStore;
+    private string? _tokenPerfil;
+    private AuthenticationState? _perfil;
 
     private static readonly AuthenticationState AnonymousState =
         new AuthenticationState(new ClaimsPrincipal(new ClaimsIdentity()));
@@ -236,12 +238,30 @@ public class CustomAuthenticationStateProvider : AuthenticationStateProvider
             return AnonymousState;
         }
 
+        if (_tokenPerfil == token && _perfil is not null) return _perfil;
+
         var identity = new ClaimsIdentity(jwt.Claims, "jwt");
         var user = new ClaimsPrincipal(identity);
 
         await _tokenStore.SetAsync(token); // opcional
 
         return new AuthenticationState(user);
+    }
+
+    public void ActualizarPermisos(string token, string rol, string[] permisos)
+    {
+        var jwt = new JwtSecurityTokenHandler().ReadJwtToken(token);
+        var anterior = _tokenPerfil == token ? _perfil?.User.Claims ?? jwt.Claims : jwt.Claims;
+        if (anterior.Where(c => c.Type == "Permiso").Select(c => c.Value).ToHashSet().SetEquals(permisos)
+            && anterior.Any(c => c.Type == "Rol" && c.Value == rol)) return;
+        var claims = jwt.Claims.Where(c => c.Type is not ("Permiso" or "Rol" or "role") &&
+            c.Type != ClaimTypes.Role).Concat(permisos.Select(p => new Claim("Permiso", p)));
+        var identidad = new ClaimsIdentity(claims, "jwt");
+        identidad.AddClaim(new Claim("Rol", rol));
+        identidad.AddClaim(new Claim(ClaimTypes.Role, rol));
+        _tokenPerfil = token;
+        _perfil = new AuthenticationState(new ClaimsPrincipal(identidad));
+        NotifyAuthenticationStateChanged(Task.FromResult(_perfil));
     }
 
     public async Task NotifyUserAuthentication(string token)
@@ -264,6 +284,8 @@ public class CustomAuthenticationStateProvider : AuthenticationStateProvider
 
     private async Task LimpiarSesionAsync()
     {
+        _perfil = null;
+        _tokenPerfil = null;
         try
         {
             await _js.InvokeVoidAsync("localStorage.removeItem", "token");

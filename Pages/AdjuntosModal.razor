@@ -54,7 +54,7 @@
                                 </div>
 
                                 <!-- Derecha: no se encoge -->
-                                <div class="d-flex gap-2 flex-shrink-0">
+                                @* <div class="d-flex gap-2 flex-shrink-0">
                                     <button class="btn btn-sm btn-outline-secondary"
                                             title="Ver"
                                             @onclick="() => VerArchivoAsync(a)">
@@ -67,6 +67,39 @@
                                        download="@a.Nombre">
                                         <i class="bi bi-download"></i> <span class="d-none d-sm-inline">Descargar</span>
                                     </a>
+                                </div> *@
+
+                                <!-- Derecha: no se encoge -->
+                                <div class="d-flex gap-2 flex-shrink-0">
+
+                                    <button type="button"
+                                            class="btn btn-sm btn-outline-secondary"
+                                            title="Ver"
+                                            @onclick="() => VerArchivoAsync(a)">
+                                        <i class="bi bi-eye"></i>
+                                        <span class="d-none d-sm-inline">Ver</span>
+                                    </button>
+
+                                    @if (string.Equals(a.Extension, ".rtf", StringComparison.OrdinalIgnoreCase) ||
+                                         string.Equals(a.Extension, "rtf", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline-success"
+                                                title="Editar con Collabora"
+                                                @onclick="() => EditarConCollaboraAsync(a)">
+                                            <i class="bi bi-pencil-square"></i>
+                                            <span class="d-none d-sm-inline">Collabora</span>
+                                        </button>
+                                    }
+
+                                    <a class="btn btn-sm btn-outline-primary"
+                                       title="Descargar"
+                                       href="@ObtenerUrlDescarga(a)"
+                                       download="@a.Nombre">
+                                        <i class="bi bi-download"></i>
+                                        <span class="d-none d-sm-inline">Descargar</span>
+                                    </a>
+
                                 </div>
                             </li>
                         }
@@ -123,6 +156,8 @@
                            download="@ArchivoSeleccionadoParaVer.Nombre">
                             <i class="bi bi-download me-1"></i>Descargar
                         </a>
+
+
                     </div>
                 }
                 else if (!ArchivoSeleccionadoParaVer.ContenidoCargado)

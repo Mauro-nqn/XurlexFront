@@ -1,0 +1,57 @@
+.documento { display:flex; flex-direction:column; height:100%; min-height:0; min-width:0; padding:.65rem; gap:.55rem; font-size:.87rem; }
+.documento-cabecera,.documento-pie { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+.documento-cabecera { justify-content:space-between; border-bottom:1px solid #d7e2ee; padding-bottom:.45rem; }
+.documento-cabecera h1 { font-size:1.15rem; color:#213c57; margin:0; }
+.documento-cabecera span { color:#475f77; }
+.documento-filtros { display:flex; flex-wrap:wrap; align-items:end; gap:.4rem .6rem; }
+.documento-filtros label:first-child { flex:1 1 13rem; }
+.documento-cuerpo { flex:1 1 auto; min-height:3rem; overflow:auto; border:1px solid #d7e2ee; border-radius:.35rem; }
+.documento-cuerpo thead th { position:sticky; top:0; background:#eaf1f7; color:#213c57; white-space:nowrap; }
+.documento-cuerpo th,.documento-cuerpo td { padding:.4rem .55rem; }
+.documento-pie { margin-top:auto; }
+.documento-pdf { flex:1 1 auto; min-height:0; width:100%; border:1px solid #d7e2ee; border-radius:.35rem; }
+.datos-documento { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:.5rem .75rem; padding:.5rem; background:#f4f7fa; border-radius:.35rem; max-height:31%; overflow:auto; }
+.datos-documento strong,.documento-totales strong { color:#355571; font-size:.8rem; }
+.documento-totales { display:grid; grid-template-columns:minmax(0,1fr) minmax(10rem,15rem); gap:.6rem; max-height:26%; overflow:auto; }
+.documento-totales p { margin:0; white-space:pre-wrap; }
+.documento-totales dl { margin:0; padding:.25rem .55rem; background:#eef4fa; border-radius:.35rem; }
+.documento-totales dl div { display:flex; justify-content:space-between; gap:.4rem; }
+.documento-totales dd { margin:0; white-space:nowrap; }
+.documento-totales dl div:last-child { font-weight:700; border-top:1px solid #c7d6e5; }
+.editor-form {display:flex; flex-direction:column; flex:1; min-height:0; gap:.45rem; overflow:auto;}
+.editor-form legend {font-size:.84rem;font-weight:650;margin:0;color:#355571;float:none;}
+.editor-cliente,.editor-lineas { min-width:0; }
+.editor-lineas {display:flex; flex-direction:column; flex:none;gap:.35rem;}
+.editor-lineas input[type=number] {min-width:5rem;}
+.editor-lineas input[aria-label=Descripción] {min-width:10rem;}
+.editor-form .documento-totales { flex:none; max-height:none; }
+.editor-form .datos-documento { max-height:none; display:flex; flex-wrap:wrap; align-items:end; }
+.editor-nombre { flex:3 1 15rem; }
+.datos-documento label { flex:1 1 9rem; }
+.datos-documento .editor-nombre { flex:3 1 15rem; }
+.datos-documento label:has(input[type=date]) { flex:0 1 9rem; }
+.datos-documento label:has(input[type=number]) { flex:0 1 7.5rem; }
+.editor-ajuste { flex:1 0 100%; display:flex; flex-wrap:wrap; gap:.25rem 1rem; }
+.editor-descripcion { width:auto; min-width:12rem; }
+.editor-descripcion textarea { resize:vertical; min-height:1.8rem; }
+.editor-lineas th:nth-child(2) { min-width:7rem; width:7rem; }
+.editor-lineas th:nth-child(3) { min-width:9.5rem; width:9.5rem; }
+.editor-lineas th:nth-child(4) { min-width:6.75rem; width:6.75rem; }
+.editor-lineas th:nth-child(5) { min-width:9.5rem; width:9.5rem; }
+.editor-lineas .documento-cuerpo { flex:none; min-height:0; overflow:visible; }
+.editor-form .documento-totales dl div:nth-child(3) { font-size:1.14rem; color:#173e65; }
+.editor-form .documento-totales { grid-template-columns:minmax(0,1fr) minmax(11rem,15rem); }
+@container (max-width:440px) {
+    .editor-form .documento-totales { grid-template-columns:1fr; }
+}
+
+.editor-lineas table { margin-bottom:0; }
+.editor-lineas td:last-child { width:3rem; min-width:3rem; }
+.editor-lineas th:nth-child(5) { text-align:right; }
+.editor-lineas textarea { field-sizing:content; max-height:10rem; }
+.editor-form .documento-totales { align-items:start; }
+.editor-observaciones { display:grid; gap:.35rem; min-width:0; }
+.editor-observaciones label { display:block; }
+.editor-observaciones small { color:#596b7d; margin-inline-start:.35rem; }
+.editor-observaciones textarea { width:100%; resize:vertical; }
+.documento-pie { flex:none; }

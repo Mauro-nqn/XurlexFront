@@ -36,6 +36,7 @@ namespace IurixBlazor.Pages
 
 
         [Inject] UsuarioActualService? UsuarioActualService { get; set; } = default!;
+        [Inject] Xurlex.HybridUI.Workspace.WorkspaceWindowService Workspace { get; set; } = default!;
 
 
 
@@ -638,14 +639,8 @@ namespace IurixBlazor.Pages
             await ((CustomAuthenticationStateProvider)AuthStateProvider)
                 .NotifyUserAuthentication(loginResponse.Token);
 
-            //Aca borramos el agenda shown set item para mostrar cada vez que se ingresa; si sacamos esto solo muestra al usuario la primera vez que ingresa
-            //  IMPORTANTE: resetear agenda para este nuevo login
-            await JS.InvokeVoidAsync("sessionStorage.removeItem", "agenda_shown");
-
-            // ?? Usar NavigateTo con "forceLoad: true" para asegurar que se recargue el contexto
+            Workspace.RegistrarInicioSesion();
             Nav.NavigateTo("/main");
-
-            /* Nav.NavigateTo("/main", forceLoad: true); */// evita renders previos sin token
         }
 
         protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -692,6 +687,19 @@ namespace IurixBlazor.Pages
             if (file is null)
                 return;
 
+            if (string.IsNullOrWhiteSpace(Usuario) || string.IsNullOrWhiteSpace(Password))
+            {
+                LicenciaUploadMensaje = "Ingresá el usuario y la contraseña de un administrador antes de seleccionar el archivo.";
+                return;
+            }
+
+            if (!Uri.TryCreate(Config.ServidorBackendUrl, UriKind.Absolute, out var destino) ||
+                destino.Scheme != Uri.UriSchemeHttps)
+            {
+                LicenciaUploadMensaje = "La activación requiere configurar la API del estudio por HTTPS.";
+                return;
+            }
+
             try
             {
                 using var ms = new MemoryStream();
@@ -699,11 +707,13 @@ namespace IurixBlazor.Pages
 
                 var base64 = Convert.ToBase64String(ms.ToArray());
 
-                var http = HttpFactory.CreateClient();
-                http.BaseAddress = new Uri(Config.ServidorBackendUrl);
+                var http = HttpFactory.CreateClient("ActivacionLicencia");
+                http.BaseAddress = destino;
 
-                var resp = await http.PostAsJsonAsync("api/licencia/registrar-licencia", new
+                using var resp = await http.PostAsJsonAsync("api/licencia/registrar-licencia", new
                 {
+                    NombreUsuario = Usuario.Trim(),
+                    Password,
                     ArchivoBase64 = base64
                 });
 

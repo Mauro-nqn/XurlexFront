@@ -1,0 +1,9 @@
+﻿.correo-presupuesto { display:flex; flex-direction:column; height:100%; min-height:0; padding:.85rem; gap:.6rem; }
+header { border-bottom:1px solid #d7e2ee; padding-bottom:.35rem; }
+h2 { font-size:1.12rem; color:#213c57; margin:0; }
+.correo-contenido { overflow:auto; min-height:0; flex:1; display:grid; align-content:start; gap:.6rem; }
+fieldset { display:grid; gap:.5rem; }
+label { display:block; font-size:.86rem; }
+iframe { height: min(50vh, 28rem); width:100%; border:1px solid #d7e2ee; }
+footer { display:flex; gap:.5rem; }
+.alert { margin:0; }

@@ -1,19 +1,18 @@
-﻿using System.Text.Json.Serialization;
+using System.Text.Json.Serialization;
 
-namespace IurixBlazor.Shared.Dtos
+namespace IurixBlazor.Shared.Dtos;
+
+public sealed class GoogleAuthDto
 {
-    public class GoogleAuthDto
-    {
-        [JsonPropertyName("accessToken")]
-        public string? AccessToken { get; set; }
+    [JsonPropertyName("linked")]
+    public bool Linked { get; set; }
 
-        [JsonPropertyName("refreshToken")]
-        public string? RefreshToken { get; set; }
+    [JsonPropertyName("canRefresh")]
+    public bool CanRefresh { get; set; }
 
-        [JsonPropertyName("expira")]
-        public DateTimeOffset? Expira { get; set; }
+    [JsonPropertyName("expira")]
+    public DateTimeOffset? Expira { get; set; }
 
-        [JsonPropertyName("email")]
-        public string? Email { get; set; }
-    }
+    [JsonPropertyName("email")]
+    public string? Email { get; set; }
 }

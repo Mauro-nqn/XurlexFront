@@ -1,4 +1,4 @@
-﻿using IurixBlazor.Pages;
+using IurixBlazor.Pages;
 using IurixBlazor.Services;
 using IurixBlazor.Shared.Dtos;
 using IurixBlazor.Shared.Enums;
@@ -165,11 +165,15 @@ public class FacturasBase : ComponentBase
         UsuarioEmisorCondicion = usuario.CondicionIvaNombre ?? string.Empty;
         UsuarioEmisorCondicionCodigo = usuario.CondicionIvaCodigoAfip;
         //  Consultar certificados en AFIPAuth
-        var afipAuth = await AfipAuthService.ObtenerPorUsuarioId(usuario.Id);
-
-        UsuarioTieneCertificados = afipAuth != null &&
-                                   !string.IsNullOrEmpty(afipAuth.RSA_PKEY_PROD) &&
-                                   !string.IsNullOrEmpty(afipAuth.CERT_X509_PROD);
+        try
+        {
+            var estado = await AfipAuthService.ObtenerPorUsuarioId(usuario.Id);
+            UsuarioTieneCertificados = estado.TieneClaveProd && estado.TieneCertProd;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Forbidden)
+        {
+            UsuarioTieneCertificados = false;
+        }
 
 
         // Cargar todos los usuarios
@@ -474,11 +478,15 @@ public class FacturasBase : ComponentBase
 
 
         //  Consultar certificados en AFIPAuth
-        var afipAuth = await AfipAuthService.ObtenerPorUsuarioId(usuario.Id);
-
-        UsuarioTieneCertificados = afipAuth != null &&
-                                   !string.IsNullOrEmpty(afipAuth.RSA_PKEY_PROD) &&
-                                   !string.IsNullOrEmpty(afipAuth.CERT_X509_PROD);
+        try
+        {
+            var estado = await AfipAuthService.ObtenerPorUsuarioId(usuario.Id);
+            UsuarioTieneCertificados = estado.TieneClaveProd && estado.TieneCertProd;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Forbidden)
+        {
+            UsuarioTieneCertificados = false;
+        }
 
 
     }

@@ -1,0 +1,179 @@
+@namespace Xurlex.HybridUI.Workspace
+@using System.Net.Http.Json
+@using IurixBlazor.Services.Http
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<section class="p-3 d-flex flex-column gap-2 h-100">
+    <header><h2 class="h5">Parámetros judiciales</h2></header>
+    @if (Error is not null) { <p class="alert alert-warning" role="alert">@Error</p> }
+    <div class="d-flex flex-wrap gap-2 align-items-end">
+        <label>Catálogo <select class="form-select form-select-sm" @bind="Catalogo" @bind:after="CambiarAsync" disabled="@(Editor is not null || Ocupado)">
+            <option value="jurisdicciones">Jurisdicciones</option><option value="circunscripciones">Circunscripciones</option>
+            <option value="juzgados">Juzgados</option><option value="secretarias">Secretarías</option>
+            <option value="tipos-proceso">Tipos de proceso</option><option value="estados-proceso">Estados de proceso</option>
+            <option value="caracteres">Caracteres de intervención</option><option value="grupos">Grupos de gestión</option>
+            <option value="tipos-agendamiento">Tipos de agendamiento</option>
+        </select></label>
+        <label class="flex-grow-1">Buscar <input class="form-control form-control-sm" maxlength="100" @bind="Buscar" /></label>
+        <button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="BuscarAsync">Buscar</button>
+        <button class="btn btn-sm btn-primary" disabled="@(Ocupado || Editor is not null)" @onclick="Nuevo">Nuevo</button>
+    </div>
+    <div class="overflow-auto flex-grow-1">
+        <table class="table table-sm align-middle">
+            <thead><tr><th>Nombre</th><th>Vínculo</th><th>Acciones</th></tr></thead>
+            <tbody>
+                @foreach (var f in Datos.Items)
+                {
+                    <tr @key="f.Id"><th scope="row">@f.Nombre</th><td>@f.NombrePadre</td>
+                        <td><button class="btn btn-sm btn-outline-primary" disabled="@(Editor is not null || Ocupado)" @onclick="() => Abrir(f, false)">Ver</button>
+                            <button class="btn btn-sm btn-outline-secondary" disabled="@(Editor is not null || Ocupado)" @onclick="() => Abrir(f, true)">Editar</button>
+                            <button class="btn btn-sm btn-outline-danger" disabled="@(Editor is not null || Ocupado)" @onclick="() => EliminarAsync(f)">Eliminar</button></td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <nav class="d-flex align-items-center gap-2" aria-label="Paginación judicial">
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Pagina <= 1)" @onclick="() => CargarAsync(Pagina - 1)">Anterior</button>
+        <span>@Datos.Total registros · Página @Pagina</span>
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Pagina * 25 >= Datos.Total)" @onclick="() => CargarAsync(Pagina + 1)">Siguiente</button>
+    </nav>
+    @if (Editor is { } e)
+    {
+        <fieldset class="border rounded p-2" disabled="@Ocupado">
+            <legend class="h6">@(Editando ? e.Id > 0 ? "Editar" : "Alta" : "Consulta")</legend>
+            <div class="d-flex flex-wrap gap-2 mb-2">
+                <label>Nombre <input class="form-control form-control-sm" maxlength="160" @bind="e.Nombre" readonly="@(!Editando)" /></label>
+                @if (Catalogo is "circunscripciones" or "juzgados" or "secretarias")
+                {
+                    <label>@EtiquetaPadre <select class="form-select form-select-sm" @bind="e.Padre" disabled="@(!Editando)">
+                        <option value="">Seleccioná</option>
+                        @foreach (var p in Padres) { <option value="@p.Id">@p.Nombre @(p.NombrePadre is null ? "" : $"· {p.NombrePadre}")</option> }
+                    </select></label>
+                }
+                @if (Catalogo == "estados-proceso")
+                {
+                    <label>Ámbito <select class="form-select form-select-sm" @bind="e.Ambito" disabled="@(!Editando)">
+                        <option value="">Seleccioná</option><option value="Judicial">Judicial</option><option value="Extrajudicial">Extrajudicial</option>
+                    </select></label>
+                }
+                @if (Catalogo == "juzgados")
+                { <label>Fuero <input class="form-control form-control-sm" maxlength="160" @bind="e.Fuero" readonly="@(!Editando)" /></label> }
+                @if (Catalogo is "circunscripciones" or "juzgados")
+                { <label>Nombre exacto en Dextra <input class="form-control form-control-sm" maxlength="160" @bind="e.Dextra" readonly="@(!Editando)" /></label> }
+                @if (Catalogo == "secretarias")
+                {
+                    <label>Juez <input class="form-control form-control-sm" maxlength="160" @bind="e.Juez" readonly="@(!Editando)" /></label>
+                    <label>Secretario <input class="form-control form-control-sm" maxlength="160" @bind="e.Secretario" readonly="@(!Editando)" /></label>
+                }
+            </div>
+            @if (Editando) { <button class="btn btn-sm btn-primary" @onclick="GuardarAsync">Guardar</button> }
+            <button class="btn btn-sm btn-outline-secondary" @onclick="CerrarEditor">@(Editando ? "Cancelar" : "Cerrar")</button>
+        </fieldset>
+    }
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private sealed record Fila(int Id, string Nombre, int? Padre, string? NombrePadre, string? Fuero,
+        string? Dextra, string? Juez, string? Secretario, string? Ambito);
+    private sealed record PaginaDatos(int Total, Fila[] Items);
+    private sealed record Fallo(string? Error);
+    private sealed class Formulario
+    {
+        public int Id { get; init; }
+        public string Nombre { get; set; } = "";
+        public int? Padre { get; set; }
+        public string? Fuero { get; set; }
+        public string? Dextra { get; set; }
+        public string? Juez { get; set; }
+        public string? Secretario { get; set; }
+        public string? Ambito { get; set; }
+    }
+
+    private readonly CancellationTokenSource Vida = new();
+    private string Catalogo = "jurisdicciones", Buscar = "", Filtro = "";
+    private string? Error;
+    private int Pagina = 1;
+    private PaginaDatos Datos = new(0, []);
+    private Fila[] Padres = [];
+    private Formulario? Editor;
+    private bool Ocupado, Editando;
+    private string Ruta => $"api/parametros-v2/judiciales/{Catalogo}";
+    private string EtiquetaPadre => Catalogo switch { "circunscripciones" => "Jurisdicción", "juzgados" => "Circunscripción", _ => "Juzgado" };
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Ventana is { } v)
+        {
+            v.CloseGuard.Busy = () => Ocupado;
+            v.CloseGuard.HasChanges = () => Editando && Editor is not null;
+        }
+        await CargarAsync(1);
+    }
+
+    private async Task CambiarAsync() { Filtro = Buscar = ""; Datos = new(0, []); Padres = []; await CargarAsync(1); }
+    private Task BuscarAsync() { Filtro = Buscar; return CargarAsync(1); }
+    private Task CargarAsync(int pagina) => EjecutarAsync(async () =>
+    {
+        using var r = await Sender.SendAsync(HttpMethod.Get, $"{Ruta}?pagina={pagina}&buscar={Uri.EscapeDataString(Filtro)}",
+            cancellationToken: Vida.Token);
+        r.EnsureSuccessStatusCode();
+        Datos = await r.Content.ReadFromJsonAsync<PaginaDatos>(cancellationToken: Vida.Token) ?? new(0, []);
+        Pagina = pagina;
+        using var padres = await Sender.SendAsync(HttpMethod.Get, Ruta + "/padres", cancellationToken: Vida.Token);
+        padres.EnsureSuccessStatusCode();
+        Padres = await padres.Content.ReadFromJsonAsync<Fila[]>(cancellationToken: Vida.Token) ?? [];
+    });
+
+    private void Nuevo() { Editor = new(); Editando = true; }
+    private void Abrir(Fila f, bool editar)
+    {
+        Editor = new() { Id = f.Id, Nombre = f.Nombre, Padre = f.Padre, Fuero = f.Fuero,
+            Dextra = f.Dextra, Juez = f.Juez, Secretario = f.Secretario, Ambito = f.Ambito };
+        Editando = editar;
+    }
+    private void CerrarEditor() { Editor = null; Editando = false; }
+    private async Task GuardarAsync()
+    {
+        if (Editor is not { } e || !Editando) return;
+        await EjecutarAsync(async () =>
+        {
+            using var r = await Sender.SendAsync(e.Id == 0 ? HttpMethod.Post : HttpMethod.Put,
+                e.Id == 0 ? Ruta : $"{Ruta}/{e.Id}", JsonContent.Create(e), Vida.Token);
+            if (!await ValidarAsync(r)) return;
+            CerrarEditor();
+            Workspace.PublicarCambioCatalogoJudicial();
+        });
+        if (Editor is null && Error is null) await CargarAsync(Pagina);
+    }
+    private async Task EliminarAsync(Fila f)
+    {
+        if (!await Workspace.ConfirmAsync("Eliminar registro judicial", f.Nombre, "Eliminar", origin: Ventana)) return;
+        await EjecutarAsync(async () =>
+        {
+            using var r = await Sender.SendAsync(HttpMethod.Delete, $"{Ruta}/{f.Id}", cancellationToken: Vida.Token);
+            if (await ValidarAsync(r)) Workspace.PublicarCambioCatalogoJudicial();
+        });
+        if (Error is null) await CargarAsync(Datos.Items.Length == 1 ? Math.Max(1, Pagina - 1) : Pagina);
+    }
+    private async Task<bool> ValidarAsync(HttpResponseMessage r)
+    {
+        if (r.IsSuccessStatusCode) return true;
+        Error = (await r.Content.ReadFromJsonAsync<Fallo>(cancellationToken: Vida.Token))?.Error ?? "La API rechazó la operación.";
+        return false;
+    }
+    private async Task EjecutarAsync(Func<Task> accion)
+    {
+        if (Ocupado) return;
+        Ocupado = true;
+        Error = null;
+        try { await accion(); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException)
+        { Error = "No se pudo completar la operación de parámetros judiciales."; }
+        finally { Ocupado = false; }
+    }
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

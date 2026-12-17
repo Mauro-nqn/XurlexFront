@@ -1,0 +1,143 @@
+@namespace Xurlex.HybridUI.Economia
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Presupuestos
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<section class="p-3 h-100 d-flex flex-column gap-2">
+    <h2 class="h5">Imputar recibo #@ReciboId</h2>
+    @if (Error is not null) { <p class="alert alert-warning" role="alert">@Error</p> }
+    @if (Datos is { } datos)
+    {
+        <div class="d-flex gap-3 flex-wrap">
+            <span>Importe original <strong>@Importe(datos.ImporteOriginal)</strong></span>
+            <span>Disponible <strong>@Importe(datos.Disponible)</strong></span>
+            <span>A imputar <strong>@Importe(Total)</strong></span>
+            <span>Remanente <strong>@Importe(datos.Disponible - Total)</strong></span>
+        </div>
+        @if (datos.Cargos.Length == 0)
+        { <p>No hay comprobantes elegibles con saldo pendiente.</p> }
+        else
+        {
+            <fieldset disabled="@(Ocupado || Pendiente is not null)" class="overflow-auto">
+                <div class="d-flex flex-wrap gap-2 mb-2">
+                    <button class="btn btn-sm btn-outline-primary" @onclick="MasAntiguos">Imputar a los más antiguos</button>
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="Limpiar">Limpiar propuesta</button>
+                </div>
+                <TablaCargosImputables Cargos="Cargos">
+                    <CeldaImporte Context="cargo">
+                        @{
+                            var fila = FilasPorId[cargo.Id];
+                        }
+                        <div class="d-flex gap-1">
+                            <input class="form-control form-control-sm" style="min-width:7em" inputmode="decimal"
+                                   aria-label="Importe a imputar para movimiento @cargo.Id" @bind="fila.Texto" @bind:event="oninput" />
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="() => Completar(fila)">Completar</button>
+                        </div>
+                    </CeldaImporte>
+                </TablaCargosImputables>
+            </fieldset>
+            <footer class="d-flex gap-2 border-top pt-2 mt-auto">
+                <button class="btn btn-sm btn-primary" disabled="@(Ocupado || !Valido)" @onclick="AplicarAsync">
+                    @(Pendiente is null ? "Confirmar imputaciones" : "Reintentar las mismas imputaciones")
+                </button>
+            </footer>
+        }
+    }
+</section>
+
+@code {
+    [Parameter] public int ReciboId { get; set; }
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+
+    private sealed class Fila(CargoDisponible cargo)
+    {
+        public CargoDisponible Cargo { get; } = cargo;
+        public string Texto { get; set; } = "";
+        public decimal? Valor => string.IsNullOrWhiteSpace(Texto) ? 0 :
+            decimal.TryParse(Texto, System.Globalization.NumberStyles.AllowDecimalPoint | System.Globalization.NumberStyles.AllowLeadingSign,
+                PresupuestosV2Api.Cultura, out var importe) ? importe : null;
+        public void Asignar(decimal importe) => Texto = importe == 0 ? "" : importe.ToString("0.00", PresupuestosV2Api.Cultura);
+    }
+
+    private readonly CancellationTokenSource Vida = new();
+    private OpcionesAplicacion? Datos;
+    private Fila[] Filas = [];
+    private CargoReciboPendiente[] Cargos = [];
+    private Dictionary<int, Fila> FilasPorId = [];
+    private (Guid Clave, ImporteCargoV2[] Aplicaciones)? Pendiente;
+    private bool Ocupado;
+    private string? Error;
+    private decimal Total => Filas.Sum(f => f.Valor ?? 0);
+    private bool Valido => Datos is not null && Total > 0 && Total <= Datos.Disponible &&
+        Filas.All(f => f.Valor is { } valor && valor >= 0 && valor <= f.Cargo.Saldo && decimal.Round(valor, 2) == valor);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Ventana is not null)
+        {
+            Ventana.CloseGuard.Busy = () => Ocupado;
+            Ventana.CloseGuard.HasChanges = () => Pendiente is not null || Filas.Any(f => !string.IsNullOrWhiteSpace(f.Texto));
+        }
+        await CargarAsync();
+    }
+
+    private async Task CargarAsync()
+    {
+        try
+        {
+            Datos = await new EconomiaApi(Sender).OpcionesAplicacionAsync(ReciboId, Vida.Token);
+            Filas = Datos.Cargos.Select(c => new Fila(c)).ToArray();
+            FilasPorId = Filas.ToDictionary(f => f.Cargo.Id);
+            Cargos = Datos.Cargos.Select(c => new CargoReciboPendiente(c.Id, c.FacturaId, c.Fecha, c.Detalle, c.Importe, c.Saldo)).ToArray();
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { Error = "El recibo no tiene crédito elegible o no se pudo consultar."; }
+    }
+
+    private void Limpiar() { foreach (var fila in Filas) fila.Asignar(0); }
+    private void Completar(Fila fila) => fila.Asignar(Math.Min(fila.Cargo.Saldo,
+        Math.Max(0, (Datos?.Disponible ?? 0) - Filas.Where(f => f != fila).Sum(f => f.Valor ?? 0))));
+    private void MasAntiguos()
+    {
+        Limpiar();
+        foreach (var fila in Filas.OrderBy(f => f.Cargo.Fecha).ThenBy(f => f.Cargo.Id)) Completar(fila);
+    }
+
+    private async Task AplicarAsync()
+    {
+        if (Ocupado || !Valido || Datos is null) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            if (Pendiente is null)
+            {
+                if (!await Workspace.ConfirmAsync("Imputar recibo", $"Aplicar {Importe(Total)} a los comprobantes seleccionados.",
+                    "Confirmar", origin: Ventana, destructive: false)) return;
+                Pendiente = (Guid.NewGuid(), Filas.Where(f => f.Valor > 0)
+                    .Select(f => new ImporteCargoV2(f.Cargo.Id, f.Valor!.Value)).ToArray());
+            }
+            var solicitud = Pendiente.Value;
+            await new EconomiaApi(Sender).AplicarAsync(ReciboId, solicitud.Clave, solicitud.Aplicaciones, Vida.Token);
+            var remanente = Datos.Disponible - solicitud.Aplicaciones.Sum(a => a.Importe);
+            Pendiente = null;
+            Limpiar();
+            Workspace.PublicarCambioEconomico();
+            Workspace.Informar("Se registraron las imputaciones.", Ventana is not null && remanente > 0 ? Ventana : null);
+            if (remanente == 0 && Ventana is not null) Workspace.Remove(Ventana);
+            else await CargarAsync();
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (InvalidOperationException e) { Pendiente = null; Error = e.Message; }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        { Error = "No se pudo verificar el resultado. Reintentá la misma operación."; }
+        finally { Ocupado = false; }
+    }
+
+    private static string Importe(decimal valor) => PresupuestosV2Api.Importe(valor);
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

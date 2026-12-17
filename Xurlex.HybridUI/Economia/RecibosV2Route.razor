@@ -1,0 +1,30 @@
+@page "/recibos-v2"
+@namespace Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Workspace
+@layout AdminLayout
+@attribute [Authorize(Policy = EconomiaApi.VerRecibos)]
+@inject WorkspaceWindowService Workspace
+<PageTitle>Recibos V2</PageTitle>
+@code {
+    protected override void OnInitialized() => AbrirListado(Workspace);
+    public static void AbrirListado(WorkspaceWindowService workspace) =>
+        workspace.Open(new("recibos-v2", null, "Recibos V2", typeof(RecibosListado), StartMaximized: true));
+    internal static void Ver(WorkspaceWindowService workspace, int id) =>
+        workspace.Open(new("recibos-v2", $"consulta-{id}", $"Recibo #{id}", typeof(ReciboConsulta),
+            new Dictionary<string, object> { [nameof(ReciboConsulta.Id)] = id }, InitialWidth: 760));
+
+    public static void AbrirAlta(WorkspaceWindowService workspace) => Nuevo(workspace, () => Task.CompletedTask);
+    internal static void Nuevo(WorkspaceWindowService workspace, Func<Task> recargar, int? presupuestoId = null,
+        Xurlex.HybridUI.Presupuestos.ClientePresupuesto? cliente = null, int? facturaId = null)
+    {
+        var parametros = new Dictionary<string, object> { [nameof(ReciboNuevo.Recargar)] = recargar };
+        if (facturaId.HasValue) parametros[nameof(ReciboNuevo.FacturaIdInicial)] = facturaId.Value;
+        if (cliente is not null)
+        {
+            if (presupuestoId.HasValue) parametros[nameof(ReciboNuevo.PresupuestoId)] = presupuestoId.Value;
+            parametros[nameof(ReciboNuevo.ClienteInicial)] = cliente;
+        }
+        workspace.Open(new("recibo-nuevo-v2", Guid.NewGuid().ToString(), "Nuevo recibo", typeof(ReciboNuevo),
+            parametros, AllowMultiple: true, InitialWidth: 900));
+    }
+}

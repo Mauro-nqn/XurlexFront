@@ -1,0 +1,111 @@
+@namespace Xurlex.HybridUI.Economia
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Presupuestos
+@using Xurlex.HybridUI.Workspace
+@using Microsoft.AspNetCore.Components.Web
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<section class="p-3 d-flex flex-column h-100 gap-2" @onkeydown="TeclaAsync">
+    <form class="d-flex gap-2" @onsubmit="() => CargarAsync(1, true)" @onsubmit:preventDefault>
+        <input @ref="Campo" class="form-control form-control-sm" maxlength="100" aria-label="Buscar receptor"
+               placeholder="Apellido, nombre, razón social, CUIT o DNI" @bind="Texto" @bind:event="oninput" />
+        <button class="btn btn-sm btn-primary" disabled="@Ocupado">Buscar</button>
+        <PermisoView Permiso="Personas.Crear">
+            <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" @onclick="NuevaPersona">Nueva persona</button>
+        </PermisoView>
+    </form>
+    @if (Error is not null) { <p role="alert">@Error</p> }
+    <div class="overflow-auto flex-grow-1" aria-busy="@Ocupado">
+        <table class="table table-sm align-middle">
+            <thead class="table-light sticky-top"><tr><th>Persona</th><th>Documento</th><th>Condición IVA</th><th>Localidad</th><th></th></tr></thead>
+            <tbody>
+            @foreach (var fila in Datos.Items)
+            {
+                <tr @key="fila.Id" @ondblclick="() => SeleccionarAsync(fila)">
+                    <th scope="row">@fila.NombreVisible</th><td>@(fila.Cuit ?? fila.Dni)</td><td>@fila.CondicionIva</td><td>@fila.Ciudad</td>
+                    <td><button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => SeleccionarAsync(fila)">Seleccionar</button></td>
+                </tr>
+            }
+            @if (!Ocupado && Datos.Items.Length == 0) { <tr><td colspan="5">Sin resultados.</td></tr> }
+            </tbody>
+        </table>
+    </div>
+    <footer class="d-flex align-items-center gap-2">
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Pagina <= 1)" @onclick="() => CargarAsync(Pagina - 1)">Anterior</button>
+        <span>@Datos.Total personas · Página @Pagina</span>
+        <button class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Pagina * 15 >= Datos.Total)" @onclick="() => CargarAsync(Pagina + 1)">Siguiente</button>
+        <button class="btn btn-sm btn-outline-secondary ms-auto" @onclick="Cerrar">Cancelar</button>
+    </footer>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public Func<ClientePresupuesto, Task> Elegir { get; set; } = default!;
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private readonly CancellationTokenSource Vida = new();
+    private ElementReference Campo;
+    private PaginaReceptores Datos = new([], 0);
+    private string Texto = "", Consulta = "";
+    private string? Error;
+    private int Pagina = 1;
+    private bool Ocupado, Seleccionando;
+
+    protected override Task OnInitializedAsync() => CargarAsync(1);
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await Campo.FocusAsync();
+    }
+
+    private async Task CargarAsync(int pagina, bool buscar = false)
+    {
+        if (Ocupado) return;
+        Ocupado = true;
+        Error = null;
+        var consulta = buscar ? Texto.Trim() : Consulta;
+        try
+        {
+            Datos = await new EconomiaApi(Sender).BuscarReceptorPaginaAsync(consulta, pagina, Vida.Token);
+            Pagina = pagina;
+            Consulta = consulta;
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        { Error = "No se pudo consultar el listado de personas."; }
+        finally { Ocupado = false; }
+    }
+
+    private void NuevaPersona() => Workspace.Open(new("persona", null, "Nueva persona", typeof(PersonaFicha),
+        new Dictionary<string, object> { [nameof(PersonaFicha.PersonaCreada)] = EventCallback.Factory.Create<int>(this, PersonaCreadaAsync) },
+        AllowMultiple: true));
+
+    private async Task PersonaCreadaAsync(int id)
+    {
+        if (Vida.IsCancellationRequested) return;
+        try
+        {
+            var personas = await new EconomiaApi(Sender).ReceptorPorIdAsync(id, Vida.Token);
+            if (personas.SingleOrDefault() is { } persona) await SeleccionarAsync(persona);
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
+        { Error = "La persona se guardó. Buscala para seleccionarla."; }
+    }
+
+    private async Task SeleccionarAsync(ClientePresupuesto cliente)
+    {
+        if (Seleccionando || Vida.IsCancellationRequested) return;
+        Seleccionando = true;
+        try { await Elegir(cliente); Cerrar(); }
+        finally { Seleccionando = false; }
+    }
+
+    private Task TeclaAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") Cerrar();
+        return Task.CompletedTask;
+    }
+
+    private void Cerrar() { if (Ventana is not null) Workspace.Remove(Ventana); }
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

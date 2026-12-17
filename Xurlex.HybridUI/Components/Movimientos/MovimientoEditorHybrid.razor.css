@@ -1,0 +1,11 @@
+.editor-surface { height: 100%; }
+.editor-surface ::deep .movement-editor { height: 100%; display: grid; grid-template-rows: minmax(0,1fr) auto; color: #34465b; }
+.body { overflow: auto; min-height: 0; padding: .7rem .85rem; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+section { margin-top: .8rem; padding-top: .5rem; border-top: 1px solid #d9e1ea; }
+h2 { font-size: .85rem; font-weight: 650; }
+.file { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .3rem 0; overflow-wrap: anywhere; }
+footer { display: flex; justify-content: flex-end; gap: .4rem; flex-wrap: wrap; padding: .45rem .85rem; border-top: 1px solid #d9e1ea; }
+footer p { flex: 1 0 100%; margin: 0; color: #a72634; }
+
+.movement-agenda { margin-top:.8rem; }

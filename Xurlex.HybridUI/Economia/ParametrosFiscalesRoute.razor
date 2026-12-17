@@ -1,0 +1,19 @@
+@page "/parametros-v2/puntos-venta"
+@page "/parametros-v2/autenticacion-arca"
+@namespace Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Workspace
+@layout AdminLayout
+@attribute [Authorize(Policy = "Facturas.Ver")]
+@attribute [Authorize(Policy = "Roles.Editar")]
+@inject NavigationManager Navigation
+@inject WorkspaceWindowService Workspace
+
+@code {
+    protected override void OnParametersSet() => Abrir(Workspace,
+        Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/').EndsWith("/autenticacion-arca", StringComparison.Ordinal));
+
+    public static void Abrir(WorkspaceWindowService workspace, bool certificados, int? emisor = null) =>
+        workspace.Open(new("parametros-fiscales-v2", certificados ? (emisor.HasValue ? $"arca-{emisor}" : "arca") : emisor.HasValue ? $"puntos-{emisor}" : "puntos",
+            certificados ? (emisor.HasValue ? "Credenciales ARCA" : "Autenticación ARCA V2") : "Puntos de venta V2", typeof(ParametrosFiscalesFicha),
+            new Dictionary<string, object> { [nameof(ParametrosFiscalesFicha.Certificados)] = certificados, [nameof(ParametrosFiscalesFicha.EmisorInicial)] = emisor ?? 0 }, InitialWidth: 1000));
+}

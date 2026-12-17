@@ -1,0 +1,41 @@
+@namespace IurixBlazor.Components.Expedientes
+@using IurixBlazor.Presentation.Gestiones
+@using IurixBlazor.Components.Gestiones
+<header class="expediente-header">
+    <div class="heading-row">
+        <a class="back" href="/gestiones-v2"><i class="bi bi-arrow-left" aria-hidden="true"></i> Gestiones</a>
+        <div class="actions">
+            <PermisoView Permiso="@Permisos.Gestiones.Editar">
+            @if (OnEdit.HasDelegate)
+            {
+                <button type="button" class="edit" @onclick="OnEdit"><i class="bi bi-pencil-square" aria-hidden="true"></i> Editar gestión</button>
+            }
+            else
+            {
+                <a class="edit" href="@($"/gestiones/crear-editar/{Item.Id}")"><i class="bi bi-pencil-square" aria-hidden="true"></i> Editar gestión</a>
+            }
+            </PermisoView>
+            @if (ProcessId.HasValue && MovimientosEditables)
+            { <a class="primary" href="@(NewMovementUrl ?? $"/gestiones-v2/{Item.Id}/movimientos/nuevo")"><i class="bi bi-plus-lg" aria-hidden="true"></i> Nuevo movimiento</a> }
+        </div>
+    </div>
+    <div class="identity">
+        <h1>@GestionDisplay.Title(Item)</h1>
+        <div class="metadata">
+            @if (Item.TipoGestion == "Judicial" && !string.IsNullOrWhiteSpace(Item.ProcesoJudicial?.NumeroExpediente))
+            { <strong>Exp. @Item.ProcesoJudicial.NumeroExpediente</strong> }
+            <GestionStatusBadge Value="@GestionDisplay.Status(Item)" />
+            <span>@Item.TipoGestion</span>
+            @if (!string.IsNullOrWhiteSpace(Item.ResponsableNombre)) { <span>Responsable: @Item.ResponsableNombre</span> }
+            @if (Item.TipoGestion == "Extrajudicial" && !string.IsNullOrWhiteSpace(Item.ProcesoExtrajudicial?.Materia))
+            { <span>Materia: @Item.ProcesoExtrajudicial.Materia</span> }
+        </div>
+    </div>
+</header>
+@code {
+    [Parameter, EditorRequired] public GestionDto Item { get; set; } = new();
+    [Parameter] public string? NewMovementUrl { get; set; }
+    [Parameter] public EventCallback OnEdit { get; set; }
+    [Parameter] public bool MovimientosEditables { get; set; } = true;
+    private int? ProcessId => Item.TipoGestion == "Judicial" ? Item.ProcesoJudicial?.Id : Item.ProcesoExtrajudicial?.Id;
+}

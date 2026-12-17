@@ -1,0 +1,42 @@
+@using Microsoft.AspNetCore.Components.Authorization
+@inject WorkspaceWindowService Workspace
+@inject IurixBlazor.Services.GestionesWorkspace Gestiones
+
+<CascadingAuthenticationState>
+    @if (Direct)
+    {
+        <PersonaFicha Id="1" NativeGuard="_guard" />
+    }
+    else
+    {
+        <div>
+            <button id="nueva-ficha" type="button" @onclick="OpenNew">Nueva ficha</button>
+            <button id="edicion-directa" type="button" @onclick="OpenEdit">Editar desde listado</button>
+            <button id="gestiones-v2" type="button" @onclick="Gestiones.Listado">Gestiones V2</button>
+            <button id="collabora-fixture" type="button" @onclick='() => Gestiones.AbrirCollabora("adjuntos", 8, "Collabora fixture")'>Collabora</button>
+        </div>
+        <WorkspaceHost />
+    }
+</CascadingAuthenticationState>
+
+@code {
+    [Parameter] public bool Direct { get; set; }
+    private readonly WorkspaceCloseGuard _guard = new();
+
+    protected override void OnInitialized()
+    {
+        if (!Direct)
+            Workspace.Open(new("persona", "1", "Ficha", typeof(PersonaFicha),
+                new Dictionary<string, object> { [nameof(PersonaFicha.Id)] = 1 }));
+    }
+
+    private void OpenNew() => Workspace.Open(new("persona", null, "Nueva ficha", typeof(PersonaFicha)));
+
+    private void OpenEdit()
+    {
+        var descriptor = new WorkspaceWindowDescriptor("persona", "1", "Ficha", typeof(PersonaFicha),
+            new Dictionary<string, object> { [nameof(PersonaFicha.Id)] = 1 });
+        var window = Workspace.Open(descriptor);
+        Workspace.UpdateParameters(window, nameof(PersonaFicha.EditRequest), Guid.NewGuid());
+    }
+}

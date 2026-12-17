@@ -1,0 +1,5 @@
+@namespace IurixBlazor.Components.Gestiones
+<span class="status @(string.IsNullOrWhiteSpace(Value) ? "missing" : "")">
+    <span class="dot" aria-hidden="true"></span>@(string.IsNullOrWhiteSpace(Value) ? "Sin estado" : Value)
+</span>
+@code { [Parameter] public string? Value { get; set; } }

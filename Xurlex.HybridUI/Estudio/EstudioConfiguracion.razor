@@ -1,0 +1,204 @@
+@using Xurlex.HybridUI.Workspace
+@inject WorkspaceWindowService WorkspaceAvisos
+@namespace Xurlex.HybridUI.Estudio
+@attribute [Authorize(Policy = "Roles.Editar")]
+@using System.Net
+@using System.Net.Http.Json
+@using IurixBlazor.Services.Http
+@using Microsoft.JSInterop
+@using IurixBlazor.Shared.Dtos
+@inject IApiRequestSender Api
+@inject IJSRuntime JS
+
+<section class="container py-3">
+    <h1 class="h4">Configuración del Estudio</h1>
+    <nav class="nav nav-tabs mb-3" aria-label="Configuración del estudio">
+        @foreach (var nombre in new[] { "Datos generales", "Identidad visual", "Correo electrónico" })
+        {
+            <button type="button" class="nav-link @(Solapa == nombre ? "active" : "")" @onclick="() => Solapa = nombre">@nombre</button>
+        }
+    </nav>
+    @if (Solapa == "Correo electrónico")
+    {
+        <form @onsubmit="GuardarCorreo" @onsubmit:preventDefault>
+            <fieldset disabled="@(Ocupado || !CorreoListo)" class="row g-3">
+                <label class="col-12"><input type="checkbox" @bind="Correo.Habilitado" /> Autorizar el envío automático de correo</label>
+                @if (Correo.LegadoActivo) { <p class="col-12 mb-0">La configuración anterior está activa. Guardar aquí la reemplaza.</p> }
+                <label class="col-md-6">Servidor SMTP<input class="form-control" maxlength="253" @bind="Correo.Servidor" /></label>
+                <label class="col-md-2">Puerto<input class="form-control" type="number" min="1" max="65535" @bind="Correo.Puerto" /></label>
+                <label class="col-md-4">Seguridad<select class="form-select" @bind="Correo.Seguridad">
+                    <option value="starttls">STARTTLS obligatorio</option><option value="tls">TLS implícito</option>
+                </select></label>
+                <label class="col-md-6">Usuario<input class="form-control" maxlength="250" autocomplete="off" @bind="Correo.Usuario" /></label>
+                <label class="col-md-6">Nueva clave de aplicación
+                    <input class="form-control" type="password" maxlength="2048" autocomplete="new-password" @bind="Clave" />
+                    <small>@(Correo.TieneClave ? "Hay una credencial guardada." : "Sin credencial guardada.")</small>
+                </label>
+                <label class="col-12"><input type="checkbox" @bind="QuitarClave" /> Quitar clave guardada</label>
+                @if (!Correo.ClaveDisponible) { <p class="col-12 mb-0">El servidor requiere una clave de cifrado persistente para guardar credenciales.</p> }
+                <label class="col-md-4">Nombre del remitente<input class="form-control" maxlength="150" @bind="Correo.NombreRemitente" /></label>
+                <label class="col-md-4">Dirección del remitente<input class="form-control" type="email" @bind="Correo.Remitente" /></label>
+                <label class="col-md-4">Reply-To opcional<input class="form-control" type="email" @bind="Correo.ReplyTo" /></label>
+                <div class="col-12"><button type="submit" class="btn btn-primary">Guardar correo</button></div>
+            </fieldset>
+        </form>
+        <form class="mt-4" @onsubmit="EnviarPrueba" @onsubmit:preventDefault>
+            <fieldset disabled="@(Ocupado || !CorreoListo)" class="d-flex align-items-end gap-2 flex-wrap">
+                <label>Dirección de prueba<input class="form-control" type="email" required @bind="Destino" /></label>
+                <button class="btn btn-outline-primary" type="submit">Enviar correo de prueba</button>
+            </fieldset>
+        </form>
+    }
+    else
+    {
+        <form @onsubmit="GuardarEstudio" @onsubmit:preventDefault>
+            <fieldset disabled="@(Ocupado || !EstudioListo)" class="row g-3">
+                @if (Solapa == "Datos generales")
+                {
+                    <label class="col-md-6">Nombre del estudio<input class="form-control" required maxlength="200" @bind="Estudio.Nombre" /></label>
+                    <label class="col-md-6">Domicilio<input class="form-control" maxlength="300" @bind="Estudio.Domicilio" /></label>
+                    <label class="col-md-4">Teléfono<input class="form-control" maxlength="100" @bind="Estudio.Telefono" /></label>
+                    <label class="col-md-4">Email institucional<input class="form-control" type="email" maxlength="200" @bind="Estudio.Email" /></label>
+                    <label class="col-md-4">Web<input class="form-control" type="url" maxlength="300" @bind="Estudio.Web" /></label>
+                    <label class="col-md-4">CUIT<input class="form-control" maxlength="20" @bind="Estudio.Cuit" /></label>
+                    <label class="col-md-4">Provincia<input class="form-control" maxlength="100" @bind="Estudio.Provincia" /></label>
+                    <label class="col-md-4">Localidad<input class="form-control" maxlength="100" @bind="Estudio.Localidad" /></label>
+                    <label class="col-12">Observaciones<textarea class="form-control" maxlength="300" @bind="Estudio.Observaciones"></textarea></label>
+                }
+                else
+                {
+                    <div class="col-12">
+                        @if (Estudio.LogoBase64 is { Length: > 0 } logo)
+                        {
+                            <img src="@($"data:{TipoLogo(logo)};base64,{logo}")" style="max-width:260px;max-height:100px;" alt="Logo del estudio" />
+                            <button type="button" class="btn btn-sm btn-outline-danger ms-2" @onclick="() => Estudio.LogoBase64 = null">Quitar logo</button>
+                        }
+                        else { <p>Sin logo cargado.</p> }
+                    </div>
+                    <label class="col-12">Cargar o reemplazar logo
+                        <InputFile class="form-control" OnChange="CargarLogo" accept="image/png,image/jpeg,image/gif,image/webp" />
+                    </label>
+                }
+                <div class="col-12"><button type="submit" class="btn btn-primary">Guardar cambios</button></div>
+            </fieldset>
+        </form>
+    }
+    @if (Solapa == "Correo electrónico" && !CorreoListo) { <p class="mt-3" role="status">No se pudo cargar la configuración SMTP. Verificá la migración y la conexión.</p> }
+    @if (Mensaje is not null) { <p class="mt-3" role="status">@Mensaje</p> }
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceWindowState? OrigenAviso { get; set; }
+    private EstudioConfigDto Estudio = new();
+    private CorreoDto Correo = new();
+    private string Solapa = "Datos generales", Clave = "", Destino = "";
+    private bool Ocupado, QuitarClave, EstudioListo, CorreoListo;
+    private string? Mensaje;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            using var respuesta = await Api.SendAsync(HttpMethod.Get, "api/estudioconfig");
+            if (respuesta.StatusCode != HttpStatusCode.NotFound)
+            {
+                respuesta.EnsureSuccessStatusCode();
+                Estudio = await respuesta.Content.ReadFromJsonAsync<EstudioConfigDto>() ?? new();
+            }
+            EstudioListo = true;
+        }
+        catch (HttpRequestException) { Mensaje = "No se pudieron cargar los datos del estudio."; }
+        await CargarCorreo();
+    }
+    private async Task CargarCorreo()
+    {
+        try
+        {
+            using var respuesta = await Api.SendAsync(HttpMethod.Get, "api/estudioconfig/correo");
+            respuesta.EnsureSuccessStatusCode();
+            Correo = await respuesta.Content.ReadFromJsonAsync<CorreoDto>() ?? new();
+            CorreoListo = true;
+        }
+        catch (HttpRequestException) { CorreoListo = false; }
+    }
+    private Task GuardarEstudio()
+    {
+        if (string.IsNullOrWhiteSpace(Estudio.Nombre)) { Mensaje = "Ingresá el nombre del estudio en Datos generales."; return Task.CompletedTask; }
+        return Ejecutar(HttpMethod.Put, "api/estudioconfig", new
+        {
+            Estudio.Nombre, Estudio.Domicilio, Estudio.Telefono, Email = NuloSiVacio(Estudio.Email),
+            Web = NuloSiVacio(Estudio.Web), Estudio.LogoBase64, Estudio.Cuit, Estudio.Provincia, Estudio.Localidad, Estudio.Observaciones
+        }, "Configuración guardada.");
+    }
+    private async Task GuardarCorreo()
+    {
+        if (await Ejecutar(HttpMethod.Put, "api/estudioconfig/correo", new
+        {
+            Correo.Habilitado, Correo.Servidor, Correo.Puerto, Correo.Seguridad, Correo.Usuario, Correo.NombreRemitente,
+            Correo.Remitente, Correo.ReplyTo, Clave = NuloSiVacio(Clave), QuitarClave
+        }, "Configuración SMTP guardada."))
+        { Clave = ""; QuitarClave = false; await CargarCorreo(); }
+    }
+    private async Task EnviarPrueba()
+    {
+        if (!await WorkspaceAvisos.ConfirmAsync("Confirmar operación", $"¿Enviar un correo de prueba a {Destino} con la configuración guardada?", "Continuar", origin: OrigenAviso, destructive: false))
+            return;
+        await Ejecutar(HttpMethod.Post, "api/estudioconfig/correo/prueba", new { Destino }, "El servidor SMTP aceptó el mensaje de prueba.");
+    }
+    private async Task<bool> Ejecutar(HttpMethod metodo, string ruta, object datos, string exito)
+    {
+        if (Ocupado) return false;
+        Ocupado = true;
+        try
+        {
+            using var respuesta = await Api.SendAsync(metodo, ruta, JsonContent.Create(datos));
+            if (!respuesta.IsSuccessStatusCode)
+            {
+                Mensaje = respuesta.Content.Headers.ContentType?.MediaType == "text/plain"
+                    ? await respuesta.Content.ReadAsStringAsync() : "No se pudo completar la operación.";
+                return false;
+            }
+            Mensaje = exito;
+            return true;
+        }
+        catch (HttpRequestException) { Mensaje = "No se pudo conectar con la API."; return false; }
+        finally { Ocupado = false; }
+    }
+    private async Task CargarLogo(InputFileChangeEventArgs args)
+    {
+        try
+        {
+            using var archivo = args.File.OpenReadStream(5_000_000);
+            using var datos = new MemoryStream();
+            await archivo.CopyToAsync(datos);
+            var base64 = Convert.ToBase64String(datos.ToArray());
+            if (TipoLogo(base64) is null) { Mensaje = "Elegí una imagen PNG, JPEG, GIF o WebP."; return; }
+            Estudio.LogoBase64 = base64;
+            Mensaje = "Vista previa lista. Guardá los cambios para actualizar el logo.";
+        }
+        catch (IOException) { Mensaje = "No se pudo leer el logo. El máximo es 5 MB."; }
+    }
+    private static string? TipoLogo(string logo) => logo switch
+    {
+        var x when x.StartsWith("iVBORw0KGgo", StringComparison.Ordinal) => "image/png",
+        var x when x.StartsWith("/9j/", StringComparison.Ordinal) => "image/jpeg",
+        var x when x.StartsWith("R0lGOD", StringComparison.Ordinal) => "image/gif",
+        var x when x.StartsWith("UklGR", StringComparison.Ordinal) => "image/webp",
+        _ => null
+    };
+    private static string? NuloSiVacio(string? valor) => string.IsNullOrWhiteSpace(valor) ? null : valor.Trim();
+    private sealed class CorreoDto
+    {
+        public bool Habilitado { get; set; }
+        public bool TieneClave { get; set; }
+        public bool ClaveDisponible { get; set; }
+        public bool LegadoActivo { get; set; }
+        public string Servidor { get; set; } = "";
+        public int Puerto { get; set; } = 587;
+        public string Seguridad { get; set; } = "starttls";
+        public string Usuario { get; set; } = "";
+        public string NombreRemitente { get; set; } = "";
+        public string Remitente { get; set; } = "";
+        public string ReplyTo { get; set; } = "";
+    }
+}

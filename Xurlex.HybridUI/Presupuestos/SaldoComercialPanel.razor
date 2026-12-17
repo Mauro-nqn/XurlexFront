@@ -1,0 +1,196 @@
+@namespace Xurlex.HybridUI.Presupuestos
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@using Xurlex.HybridUI.Economia
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<section class="border rounded p-2 my-2" aria-label="Saldo comercial">
+    @if (Resumen is { } datos)
+    {
+        <div class="d-flex flex-wrap gap-3">
+            <span>Original <strong>@Importe(datos.TotalOriginal)</strong></span>
+            <span>Actualizado <strong>@Importe(datos.TotalActualizado)</strong></span>
+            <span>Cobrado <strong>@Importe(datos.Cobrado)</strong></span>
+            <span>Pendiente de cobro <strong>@Importe(datos.Pendiente)</strong></span>
+        </div>
+        @if (datos.Variable is not null)
+        {
+            <div>@datos.Variable · @datos.UnidadesContratadas?.ToString("N2", PresupuestosV2Api.Cultura) pactadas,
+                @datos.UnidadesCanceladas?.ToString("N2", PresupuestosV2Api.Cultura) cobradas, @datos.UnidadesPendientes?.ToString("N2", PresupuestosV2Api.Cultura) pendientes</div>
+        }
+        @if (!datos.FacturaSimuladaId.HasValue && datos.Conceptos.Any(c => c.UnidadesPendientes > 0 && c.ReferenciaVigente != c.Referencia) && datos.TotalProyectado is { } proyeccion)
+            {
+            <p class="small text-warning mb-1">La cotización vigente cambió.</p>
+            @if (!MostrarPrevia)
+            {
+                <button class="btn btn-sm btn-outline-primary" @onclick="() => MostrarPrevia = true">Actualizar</button>
+            }
+            else
+            {
+                <p class="mb-1">Saldo anterior @Importe(datos.Pendiente) · Nuevo saldo @Importe(datos.SaldoProyectado ?? 0)
+                    · Diferencia @Importe(proyeccion - datos.TotalActualizado)</p>
+                @if (datos.Referencia is { } anterior && datos.ReferenciaVigente is { } vigente)
+                { <p class="mb-1">Cotización @Importe(anterior) → @Importe(vigente)</p> }
+                <PermisoView Permiso="Presupuestos.Revalorizar">
+                    <button class="btn btn-sm btn-outline-primary me-2" disabled="@Ocupado" @onclick="ActualizarAsync">Confirmar actualización</button>
+                </PermisoView>
+                <button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="() => MostrarPrevia = false">Cerrar</button>
+            }
+        }
+        @if (datos.Conceptos.Length > 1)
+        {
+            <details class="my-2">
+                <summary>Saldos por concepto</summary>
+                <table class="table table-sm mb-0">
+                    <thead><tr><th>Concepto</th><th class="text-end">Saldo vigente</th><th class="text-end">Saldo a cotización actual</th><th>Referencia aplicada</th></tr></thead>
+                    <tbody>
+                    @foreach (var c in datos.Conceptos)
+                    {
+                        <tr @key="c.Id"><td>@c.Descripcion</td><td class="text-end">@Importe(c.Saldo)</td>
+                            <td class="text-end">@Importe(c.Proyectado)</td>
+                            <td>@(c.Referencia is { } referencia ? $"{c.Variable} · {Importe(referencia)}" : "Importe fijo")</td></tr>
+                    }
+                    </tbody>
+                </table>
+            </details>
+        }
+        @if (datos.FacturaSimuladaId is { } factura)
+        {
+            <p class="mb-1">Facturado total · comprobante de prueba #@factura · sin validez fiscal</p>
+        }
+        else if (Tipos.Length > 0)
+        {
+            <PermisoView Permiso="Facturas.Crear">
+                <div class="d-flex flex-wrap gap-2 align-items-end mb-2">
+                    <label>Tipo de prueba
+                        <select class="form-select form-select-sm" @bind="TipoSimulado" disabled="@(Ocupado || EmisionIncierta)">
+                            <option value="0">Seleccioná tipo</option>
+                            @foreach (var t in Tipos) { <option value="@t.Id">@t.Nombre</option> }
+                        </select>
+                    </label>
+                    <button class="btn btn-sm btn-outline-primary" disabled="@(Ocupado || TipoSimulado == 0)" @onclick="EmitirAsync">
+                        @(EmisionIncierta ? "Reintentar la misma simulación" : "Facturar total en simulación")
+                    </button>
+                </div>
+            </PermisoView>
+        }
+        @if (Tipos.Length > 0 || datos.FacturaSimuladaId.HasValue)
+        {
+            <PermisoView Permiso="Facturas.Ver">
+                <button class="btn btn-sm btn-outline-secondary" @onclick="AbrirSimuladas">Comprobantes simulados</button>
+            </PermisoView>
+        }
+        @if (datos.Pendiente > 0)
+        {
+            <PermisoView Permiso="Recibos.Ver"><PermisoView Permiso="Recibos.Crear"><PermisoView Permiso="Recibos.Confirmar">
+                <button class="btn btn-sm btn-outline-primary" disabled="@Ocupado" @onclick="RegistrarCobro">Registrar cobro</button>
+            </PermisoView></PermisoView></PermisoView>
+        }
+    }
+    @if (Error is not null) { <p class="mb-0 text-danger" role="status">@Error</p> }
+</section>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [Parameter, EditorRequired] public ClientePresupuesto Cliente { get; set; } = default!;
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private readonly CancellationTokenSource Vida = new();
+    private ResumenComercial? Resumen;
+    private string? Error;
+    private bool Ocupado, MostrarPrevia;
+    private PresupuestosV2Api Api => new(Sender);
+    private OpcionEconomica[] Tipos = [];
+    private int TipoSimulado;
+    private readonly Guid ClaveSimulada = Guid.NewGuid();
+    private string? RevisionEmision;
+    private bool EmisionIncierta;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Workspace.EconomiaModificada += AlCambiarEconomia;
+        await CargarAsync();
+        try { Tipos = await new EconomiaApi(Sender).TiposSimuladosAsync(Vida.Token); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
+        { /* La consulta comercial sigue disponible sin el catálogo opcional. */ }
+    }
+
+    private void AbrirSimuladas() => Workspace.Open(new("facturacion-simulada-v2", null,
+        "Comprobantes simulados", typeof(FacturacionSimuladaListado), InitialWidth: 800));
+
+    private async Task EmitirAsync()
+    {
+        if (Ocupado || Resumen is not { } datos || TipoSimulado <= 0) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            if (!EmisionIncierta)
+            {
+                if (!await Workspace.ConfirmAsync("Emitir comprobante simulado",
+                    $"Registrar {Importe(datos.TotalActualizado)} en el mayor de pruebas. Sin validez fiscal.",
+                    "Simular", origin: Ventana, destructive: false)) return;
+                RevisionEmision = datos.Revision;
+            }
+            await new EconomiaApi(Sender).EmitirSimuladaAsync(new
+            {
+                Clave = ClaveSimulada, PresupuestoId = Id, Revision = RevisionEmision, TipoComprobanteId = TipoSimulado
+            }, Vida.Token);
+            Workspace.PublicarCambioEconomico();
+            await CargarAsync();
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (InvalidOperationException e) { Error = e.Message; }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
+        {
+            EmisionIncierta = true;
+            Error = "No se pudo comprobar la emisión simulada. Reintentá la misma solicitud.";
+        }
+        finally { Ocupado = false; }
+    }
+
+    private static string Importe(decimal valor) => PresupuestosV2Api.Importe(valor);
+    private async Task CargarAsync()
+    {
+        try
+        {
+            var r = await Api.SaldoComercialAsync(Id, Vida.Token);
+            Resumen = r.Datos;
+            Error = r.Error;
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
+        { Error = "No se pudo consultar el saldo comercial."; }
+    }
+
+    private void RegistrarCobro() => RecibosV2Route.Nuevo(Workspace,
+        () => InvokeAsync(async () => { await CargarAsync(); StateHasChanged(); }), Id, Cliente);
+
+    private async Task ActualizarAsync()
+    {
+        if (Ocupado || Resumen is not { } datos) return;
+        Ocupado = true;
+        try
+        {
+            if (!await Workspace.ConfirmAsync("Actualizar saldo comercial", $"El total comercial resultante será {Importe(datos.TotalProyectado ?? 0)}.",
+                "Actualizar", origin: Ventana, destructive: false)) return;
+            await Api.CambiarComercialAsync(Id, "revalorizar", new { datos.Revision }, Vida.Token);
+            Workspace.PublicarCambioEconomico();
+            await CargarAsync();
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (ValidacionPresupuestoException e) { await CargarAsync(); Error = e.Message; }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException)
+        { Error = "No se pudo confirmar la actualización."; }
+        finally { Ocupado = false; }
+    }
+    private void AlCambiarEconomia() => _ = InvokeAsync(async () =>
+    {
+        if (Vida.IsCancellationRequested || Ocupado) return;
+        await CargarAsync();
+        if (!Vida.IsCancellationRequested) StateHasChanged();
+    });
+    public void Dispose() { Workspace.EconomiaModificada -= AlCambiarEconomia; Vida.Cancel(); Vida.Dispose(); }
+}

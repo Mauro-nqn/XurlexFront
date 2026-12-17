@@ -1,0 +1,8 @@
+.aviso-capa[data-origin="local"] { position:absolute; inset:0; z-index:20; background:#17263b66; display:grid; place-items:center; }
+.aviso-capa[data-origin="local"] .aviso-dialogo { position:relative; margin:0; }
+.aviso-dialogo { border:1px solid #aebbc9; border-radius:.45rem; padding:1rem; color:#17283b; background:white; max-width:min(30rem,92%); max-height:90%; box-shadow:0 8px 28px #14233755; }
+.aviso-dialogo::backdrop { background:#17263b66; }
+.aviso-dialogo h2 { font-size:1rem; }
+.aviso-dialogo p { margin-bottom:.55rem; }
+.aviso-detalle { white-space:pre-line; max-height:30vh; overflow:auto; margin-bottom:.6rem; font-size:.86rem; }
+.aviso-acciones { display:flex; flex-wrap:wrap; justify-content:end; gap:.45rem; }

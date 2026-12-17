@@ -1,0 +1,46 @@
+@page "/"
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <base href="/">
+    <link rel="stylesheet" href="_content/Xurlex.HybridUI/css/bootstrap/css/bootstrap.css" />
+    <link rel="stylesheet" href="_content/Xurlex.HybridUI/css/site.css" />
+    <link rel="stylesheet" href="_content/Xurlex.HybridUI/css/floatingWindows.css" />
+    <link rel="stylesheet" href="Workspace.Regression.styles.css" />
+</head>
+<body>
+    @if (View == "facturador")
+    {
+        <main style="height:100dvh;display:grid;grid-template-rows:55px minmax(0,1fr); background:#eef2f7">
+            <header class="px-3 py-2 border-bottom bg-white d-flex align-items-center gap-4">
+                <strong>Xurlex</strong><span>Facturación V2 · Vista de prueba</span><button onclick="document.getElementById('otra-factura').click()">Nuevo comprobante</button>
+            </header>
+            <FacturadorFixture @rendermode="InteractiveServer" />
+        </main>
+    }
+    else if (View == "direct")
+    {
+        <FichaFixture @rendermode="InteractiveServer" Direct="true" />
+    }
+    else if (View == "ficha")
+    {
+        <main style="height:100dvh;padding:12px;display:grid;gap:8px;grid-template-rows:auto minmax(0,1fr)">
+            <FichaFixture @rendermode="InteractiveServer" />
+        </main>
+    }
+    else
+    {
+        <header id="general-controls" style="height:66px">Xurlex</header>
+        <main style="padding:0 16px;margin-left:220px;height:calc(100dvh - 82px);display:grid;grid-template-rows:minmax(0,1fr)">
+            <Fixture @rendermode="InteractiveServer" />
+        </main>
+    }
+    <script src="_content/Xurlex.HybridUI/js/site.js"></script>
+    <script src="_framework/blazor.web.js"></script>
+</body>
+</html>
+
+@code {
+    [SupplyParameterFromQuery] public string? View { get; set; }
+}

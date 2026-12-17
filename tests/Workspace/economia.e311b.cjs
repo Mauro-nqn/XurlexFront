@@ -1,0 +1,60 @@
+const { chromium } = require(process.env.PLAYWRIGHT_PACKAGE);
+const assert = require("node:assert/strict");
+const path = require("node:path");
+(async () => {
+    const native = process.env.TEST_WEBVIEW;
+    const browser = native ? await chromium.connectOverCDP(native) : await chromium.launch({executablePath: process.env.FACTURADOR_CHROME});
+    try {
+        const page = native ? browser.contexts()[0].pages()[0] : await browser.newPage();
+        await page.setViewportSize({width:1280,height:720});
+        page.setDefaultTimeout(6500);
+        if (!native) {
+            await page.goto("http://127.0.0.1:55181/?view=facturador");
+            await page.waitForFunction(()=>performance.getEntriesByType("resource").some(r=>r.name.endsWith("/facturador.js")));
+        }
+        const clickFixture = id => page.locator(id).evaluate(e=>e.click());
+        await clickFixture("#prueba-ajustes");
+        const listado = page.locator('.window-surface[aria-label="Ajustes Variables V2"]');
+        const menu = listado.getByRole("button",{name:"Acciones adicionales"});
+        const primera = listado.getByRole("row",{name:/IUS/});
+        const alto = (await primera.boundingBox()).height;
+        await menu.first().click();
+        assert.equal((await primera.boundingBox()).height,alto);
+        await menu.nth(1).click();
+        assert.equal(await listado.getByRole("button",{name:"Publicar valor"}).count(),1);
+        await menu.first().click();
+        await listado.getByRole("button",{name:"Publicar valor"}).click();
+        const ficha = page.locator('.window-surface[aria-label="Variable #1"]');
+        const valor = ficha.getByLabel("Nuevo valor");
+        await valor.click();
+        assert.equal(await valor.inputValue(),"101005");
+        await valor.press("Control+a");
+        await valor.press("Backspace");
+        assert.equal(await valor.inputValue(),"");
+        await valor.pressSequentially("101006,");
+        await page.keyboard.insertText("25");
+        assert.equal(await valor.inputValue(),"101006,25");
+        await ficha.getByRole("button",{name:"Minimizar",exact:true}).click();
+        await menu.first().click();
+        await listado.getByRole("button",{name:"Publicar valor"}).click();
+        await valor.waitFor();
+        assert.equal(await valor.inputValue(),"101006,25");
+        await ficha.getByLabel("Motivo").fill("Prueba");
+        await ficha.locator("fieldset").getByRole("button",{name:"Publicar valor",exact:true}).click();
+        await page.getByRole("button",{name:"Publicar",exact:true}).click();
+        await ficha.getByText(/101.006,25/).waitFor();
+        await clickFixture("#prueba-recibo");
+        const recibo=page.locator('.window-surface[aria-label="Nuevo recibo"]');
+        await recibo.getByRole("radio",{name:"Anticipo vinculado a presupuesto"}).click();
+        await recibo.getByRole("button",{name:/Due diligence/}).click();
+        await recibo.getByText(/Pendiente antes.*71.000/).waitFor();
+        await recibo.locator('input[type=number]').first().fill("50000");
+        await recibo.locator('input[type=number]').first().press("Tab");
+        await recibo.getByText(/Pendiente después.*21.000/).waitFor();
+        await page.screenshot({path:path.join(process.env.FACTURADOR_CAPTURAS,"e311b-recibo.png")});
+        await recibo.getByRole("radio",{name:"Anticipo general del cliente"}).click();
+        await recibo.getByText(/Pendiente antes/).waitFor({state:"detached"});
+        await recibo.getByText(/Crédito libre generado.*50.000/).waitFor();
+        console.log("OK fila compacta, foco con mouse, borrado, inserción, reapertura, coma decimal, publicación confirmada y destinos de recibo");
+    } finally { await browser.close(); }
+})().catch(e=>{console.error(e);process.exitCode=1});

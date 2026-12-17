@@ -1,0 +1,10 @@
+@namespace IurixBlazor.Components.Expedientes
+@using Xurlex.HybridUI.Agenda
+
+<PermisoView Permiso="@Permisos.Agenda.Ver">
+    <AgendaVinculados GestionId="GestionId" />
+</PermisoView>
+
+@code {
+    [Parameter] public int GestionId { get; set; }
+}

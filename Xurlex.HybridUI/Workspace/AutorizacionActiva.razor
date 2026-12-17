@@ -1,0 +1,49 @@
+﻿@namespace Xurlex.HybridUI.Workspace
+@inject IInterfazXurlex Interfaz
+@inject ActualizacionAutorizacion Actualizacion
+@inject AuthenticationStateProvider Estado
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+@code {
+    private readonly CancellationTokenSource Vida = new();
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) _ = VigilarAsync(Vida.Token);
+    }
+
+    private async Task VigilarAsync(CancellationToken cancellation)
+    {
+        var proxima = DateTimeOffset.MinValue;
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        try
+        {
+            do
+            {
+                var cambio = Actualizacion.Consumir();
+                if (DateTimeOffset.UtcNow < proxima && !cambio.Solicitud) continue;
+                proxima = DateTimeOffset.UtcNow.AddMinutes(1);
+                if (cambio.Restringido && Workspace.Success?.Kind != WorkspaceNoticeKind.Restricted)
+                    Workspace.Informar("La sesión sigue activa. La operación no está autorizada.", null, WorkspaceNoticeKind.Restricted);
+                try
+                {
+                    if ((await Estado.GetAuthenticationStateAsync()).User.Identity?.IsAuthenticated == true)
+                        await Interfaz.RefrescarAutorizacionAsync();
+                }
+                catch (Exception ex) when (ex is HttpRequestException or JSException or OperationCanceledException or InvalidOperationException or System.Text.Json.JsonException)
+                {
+                    // La API mantiene la decisión efectiva. Recuperar en el próximo ciclo.
+                }
+            }
+            while (await timer.WaitForNextTickAsync(cancellation));
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+    }
+
+    public void Dispose()
+    {
+        Vida.Cancel();
+        Vida.Dispose();
+    }
+}

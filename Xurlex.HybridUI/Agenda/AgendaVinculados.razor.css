@@ -1,0 +1,7 @@
+.agenda-vinculados-lista { display:grid; gap:.45rem; font-size:.875rem; }
+.agenda-vinculados-lista header, .agenda-vinculados-lista article { display:flex; align-items:center; justify-content:space-between; gap:.5rem; }
+.agenda-vinculados-lista h2 { font-size:.92rem; margin:0; }
+.agenda-vinculados-lista article { border:1px solid #dce3eb; border-left:3px solid var(--estado-agenda); border-radius:4px; padding:.4rem .55rem; }
+.agenda-vinculados-lista article span { display:block; color:#4b5e75; }
+.agenda-vinculados-lista article p { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.agenda-vinculados-lista article button { flex-shrink:0; }

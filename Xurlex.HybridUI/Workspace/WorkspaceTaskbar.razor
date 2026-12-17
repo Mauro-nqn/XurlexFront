@@ -1,0 +1,48 @@
+@namespace Xurlex.HybridUI.Workspace
+@inject WorkspaceWindowService Workspace
+@implements IDisposable
+
+<nav class="workspace-taskbar" aria-label="Ventanas abiertas">
+    <span class="taskbar-label"><i class="bi bi-window-stack me-1" aria-hidden="true"></i> Ventanas</span>
+    @foreach (var window in Workspace.Windows)
+    {
+        <button @key="window.Id" type="button"
+                class="workspace-task-item"
+                data-window-status="@Status(window)"
+                aria-label="@AccessibleName(window)"
+                title="@window.Descriptor.Title" aria-pressed="@(Workspace.Active == window ? "true" : "false")"
+                @onclick="() => ActivarAsync(window)">
+            @if (window.Mode == WorkspaceMode.Minimized)
+            {
+                <i class="bi bi-dash-square" aria-label="Minimizada"></i>
+            }
+            @window.Descriptor.Title
+        </button>
+    }
+</nav>
+
+@code {
+    [Parameter] public EventCallback VentanaActivada { get; set; }
+
+    private async Task ActivarAsync(WorkspaceWindowState window)
+    {
+        Workspace.Activate(window);
+        await VentanaActivada.InvokeAsync();
+    }
+
+    protected override void OnInitialized() => Workspace.Changed += Render;
+
+    private void Render() => _ = InvokeAsync(StateHasChanged);
+
+    private string Status(WorkspaceWindowState window) =>
+        window.Mode == WorkspaceMode.Minimized ? "minimized" : Workspace.Active == window ? "active" : "inactive";
+
+    private string AccessibleName(WorkspaceWindowState window) => window.Descriptor.Title + " (" + (Status(window) switch
+    {
+        "minimized" => "minimizada",
+        "active" => "activa",
+        _ => "abierta"
+    }) + ")";
+
+    public void Dispose() => Workspace.Changed -= Render;
+}

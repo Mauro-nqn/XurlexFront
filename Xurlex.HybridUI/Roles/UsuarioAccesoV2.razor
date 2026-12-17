@@ -1,0 +1,214 @@
+@using Xurlex.HybridUI.Workspace
+@inject WorkspaceWindowService Workspace
+@namespace Xurlex.HybridUI.Roles
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject IJSRuntime JS
+
+<section class="acceso-usuario" aria-label="Roles y permisos del usuario">
+    <div class="acceso-contenido">
+    @if (Error is not null) { <div class="alert alert-danger py-1" role="alert">@Error</div> }
+    @if (Editor is { } editor)
+    {
+        <div class="d-flex flex-wrap align-items-end gap-2 mb-2">
+            <label>Rol base
+                <select class="form-select form-select-sm" aria-label="Rol base" @bind="RolId" disabled="@(!Editable)">
+                    @foreach (var rol in editor.Roles)
+                    {
+                        <option value="@rol.Id" disabled="@(!rol.Asignable && rol.Id != editor.Acceso.RolId)">@rol.Nombre</option>
+                    }
+                </select>
+            </label>
+            <small>@editor.Catalogo.Length disponibles · @Heredados.Length heredados · @Filas.Count(f => f.Efectivo) efectivos · @Excepciones.Count excepciones</small>
+        </div>
+        <p class="small mb-1 fw-semibold">@(EnEdicion ? "Edición de acceso" : "Consulta de acceso")</p>
+        @if (!editor.PuedeEditar)
+        {
+            <p class="small text-muted">Consulta de acceso. La API no habilita modificar los permisos de esta cuenta desde tu sesión.</p>
+        }
+        @if (HayCambios)
+        {
+            <div class="alert alert-info py-1 small" role="status">
+                <strong>Cambios pendientes.</strong>
+                <div>Se concederán: @Resumen(Altas)</div>
+                <div>Se retirarán: @Resumen(Bajas)</div>
+                @if (RolId != editor.Acceso.RolId)
+                {
+                    <div>Las excepciones del borrador se conservan al cambiar el rol base.</div>
+                }
+            </div>
+        }
+        <MatrizPermisos Modo="ModoMatrizPermisos.Usuario" Filas="Filas" SoloLectura="@(!Editable)" CambiarExcepcion="Cambiar" />
+
+    }
+    else if (Ocupado) { <p role="status">Cargando permisos…</p> }
+    @if (Error is not null)
+    {
+        <button type="button" class="btn btn-sm btn-outline-secondary mt-2" disabled="@Ocupado" @onclick="RecargarAsync">Recargar acceso</button>
+    }
+    </div>
+    @if (Editor?.PuedeEditar == true && PuedeAdministrarAhora)
+    {
+        <div class="acceso-pie d-flex flex-wrap gap-1 border-top pt-2">
+            @if (EnEdicion)
+            {
+                <button type="button" class="btn btn-sm btn-primary" disabled="@(!Editable || !HayCambios)" @onclick="GuardarAsync">Guardar acceso</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="CancelarAsync">Cancelar cambios de acceso</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(!Editable || Excepciones.Count == 0)" @onclick="RestablecerAsync">Restablecer todas</button>
+            }
+            else
+            {
+                <button type="button" class="btn btn-sm btn-primary" disabled="@(Ocupado || BloquearEdicion)"
+                        @onclick="() => EnEdicion = true">Editar acceso</button>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [CascadingParameter] private WorkspaceWindowState? OrigenAviso { get; set; }
+    [Parameter] public string NombreUsuario { get; set; } = "";
+    [Parameter] public int Id { get; set; }
+    [Parameter] public bool BloquearEdicion { get; set; }
+    [Parameter] public EventCallback<int> Guardado { get; set; }
+    [Parameter] public EventCallback EstadoCambiado { get; set; }
+    private RolesV2Api Api => new(Sender);
+    private EditorAcceso? Editor;
+    private Dictionary<string, bool> Excepciones = new(StringComparer.Ordinal);
+    private int RolId;
+    private string? Error;
+    public bool Ocupado { get; private set; }
+    public bool HayCambios => Editor is { } editor && (RolId != editor.Acceso.RolId ||
+        !Excepciones.OrderBy(p => p.Key).SequenceEqual(editor.Acceso.Excepciones.OrderBy(p => p.Key)));
+    private bool EnEdicion;
+    [CascadingParameter] private Task<AuthenticationState>? Autorizacion { get; set; }
+    private bool PuedeAdministrarAhora = true;
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Autorizacion is null) return;
+        var actor = (await Autorizacion).User;
+        PuedeAdministrarAhora = actor.HasClaim("Permiso", "Roles.Editar") && actor.HasClaim("Permiso", "Usuarios.Editar");
+        if (!PuedeAdministrarAhora && EnEdicion)
+        {
+            Error = "El acceso a la edición fue retirado. El borrador no se puede guardar.";
+            Workspace.CancelConfirmation(OrigenAviso);
+        }
+    }
+    private bool Editable => EnEdicion && PuedeAdministrarAhora && Editor?.PuedeEditar == true && !Ocupado && !BloquearEdicion;
+    private RolAsignable? Seleccionado => Editor?.Roles.FirstOrDefault(r => r.Id == RolId);
+    private string[] Heredados => RolId == Editor?.Acceso.RolId
+        ? Editor.Acceso.Heredados : Seleccionado?.Permisos ?? [];
+    private FilaPermiso[] Filas => Editor?.Catalogo.Select(p =>
+        new FilaPermiso(p, Heredados.Contains(p.Codigo), p.Delegable,
+            Excepciones.TryGetValue(p.Codigo, out var permitido)
+                ? permitido ? ExcepcionPermiso.Permitir : ExcepcionPermiso.Denegar
+                : ExcepcionPermiso.Heredar,
+            p.Delegable ? null : p.MotivoBloqueo ?? "Tu cuenta no puede delegar este permiso.", Editor.Acceso.Activo)).ToArray() ?? [];
+    private string[] Efectivos => Filas.Where(f => f.Efectivo).Select(f => f.Permiso.Codigo).ToArray();
+    private IEnumerable<string> Altas => Efectivos.Except(Editor?.Acceso.Efectivos ?? []);
+    private IEnumerable<string> Bajas => (Editor?.Acceso.Efectivos ?? []).Except(Efectivos);
+
+    protected override async Task OnInitializedAsync() => await CargarAsync();
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var estado = (Ocupado, HayCambios);
+        if (estado == EstadoAnterior) return;
+        EstadoAnterior = estado;
+        await EstadoCambiado.InvokeAsync();
+    }
+    private (bool, bool) EstadoAnterior;
+
+    private string Resumen(IEnumerable<string> codigos)
+    {
+        return ImpactoPermisos.Resumen(codigos, Editor?.Catalogo ?? []);
+    }
+
+    private async Task CargarAsync()
+    {
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            Editor = await Api.LeerAsync<EditorAcceso>($"api/usuarios/{Id}/autorizacion/editor");
+            RestablecerBorrador();
+        }
+        catch (Exception ex) when (RolesV2Api.EsError(ex)) { Error = RolesV2Api.Mensaje(ex, "No se pudo cargar el acceso."); }
+        finally { Ocupado = false; }
+    }
+
+    private void RestablecerBorrador()
+    {
+        if (Editor is not { } editor) return;
+        RolId = editor.Acceso.RolId;
+        Excepciones = new(editor.Acceso.Excepciones, StringComparer.Ordinal);
+    }
+
+    private void Cambiar((string Codigo, ExcepcionPermiso Excepcion) cambio)
+    {
+        if (!Editable || Editor?.Catalogo.Any(p => p.Codigo == cambio.Codigo && p.Delegable) != true) return;
+        if (cambio.Excepcion == ExcepcionPermiso.Heredar) Excepciones.Remove(cambio.Codigo);
+        else Excepciones[cambio.Codigo] = cambio.Excepcion == ExcepcionPermiso.Permitir;
+    }
+
+    private async Task RestablecerAsync()
+    {
+        if (Editable && await Workspace.ConfirmAsync("Cambios pendientes", "¿Restablecer todas las excepciones del borrador al rol base?", "Restablecer", origin: OrigenAviso, destructive: true))
+            Excepciones.Clear();
+    }
+
+    private async Task CancelarAsync()
+    {
+        if (!HayCambios || await Workspace.ConfirmAsync("Cambios pendientes", "¿Descartar los cambios de acceso sin guardar?", "Descartar", origin: OrigenAviso, destructive: true))
+        {
+            RestablecerBorrador();
+            Error = null;
+            EnEdicion = false;
+        }
+    }
+
+    private async Task RecargarAsync()
+    {
+        if (!HayCambios || await Workspace.ConfirmAsync("Cambios pendientes", "¿Descartar el borrador y recargar el acceso desde el servidor?", "Descartar", origin: OrigenAviso, destructive: true))
+            await CargarAsync();
+    }
+
+    private string DetalleImpacto(EditorAcceso editor, RolAsignable rol)
+    {
+        var anteriores = editor.Acceso.Excepciones;
+        var excepciones = anteriores.Keys.Union(Excepciones.Keys)
+            .Where(c => anteriores.GetValueOrDefault(c) != Excepciones.GetValueOrDefault(c) ||
+                anteriores.ContainsKey(c) != Excepciones.ContainsKey(c))
+            .Select(c => $"{ImpactoPermisos.Nombre(c, editor.Catalogo)}: {EstadoExcepcion(anteriores, c)} → {EstadoExcepcion(Excepciones, c)}");
+        var cambioRol = editor.Acceso.RolId == rol.Id ? "" : $"Rol base: {editor.Acceso.RolNombre} → {rol.Nombre}\n";
+        return $"Usuario: {NombreUsuario}\n{cambioRol}" +
+            $"Se conceden: {Resumen(Altas)}\nSe retiran: {Resumen(Bajas)}\n" +
+            $"Excepciones: {string.Join(", ", excepciones.DefaultIfEmpty("Sin cambios"))}";
+    }
+
+    private static string EstadoExcepcion(Dictionary<string, bool> valores, string codigo) =>
+        valores.TryGetValue(codigo, out var permitido) ? permitido ? "Permitir" : "Denegar" : "Heredar";
+
+    private async Task GuardarAsync()
+    {
+        if (!Editable || !HayCambios || Editor is not { } editor || Seleccionado is not { Asignable: true } rol) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            if (!await Workspace.ConfirmAsync("Guardar acceso", "¿Aplicar los cambios de autorización?", "Guardar",
+                origin: OrigenAviso, destructive: false, detail: DetalleImpacto(editor, rol))) return;
+            if (!PuedeAdministrarAhora) return;
+            var resultado = await Api.GuardarAccesoAsync(Id, new(rol.Id, editor.Acceso.Revision,
+                editor.Acceso.RevisionRol, rol.Revision, editor.Acceso.Activo, new(Excepciones)));
+            Editor = editor with { Acceso = resultado };
+            RestablecerBorrador();
+            EnEdicion = false;
+            Workspace.Informar("Acceso guardado.", OrigenAviso);
+            await Guardado.InvokeAsync(resultado.RolId);
+            await CargarAsync();
+        }
+        catch (Exception ex) when (RolesV2Api.EsError(ex)) { Error = RolesV2Api.Mensaje(ex, "No se pudo guardar el acceso."); }
+        finally { Ocupado = false; }
+    }
+}

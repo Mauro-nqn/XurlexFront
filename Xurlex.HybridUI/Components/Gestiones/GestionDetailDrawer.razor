@@ -1,0 +1,76 @@
+@namespace IurixBlazor.Components.Gestiones
+@using IurixBlazor.Presentation.Gestiones
+@using IurixBlazor.Components.Ui
+@using IurixBlazor.Pages
+<aside class="drawer" role="region" aria-labelledby="gestion-detail-title" @onkeydown="HandleKey">
+    <header>
+        <div><span class="eyebrow">Detalle de gestión</span><span class="reference">#@Item.Id</span></div>
+        <button @ref="CloseButton" type="button" class="close" aria-label="Cerrar detalle" @onclick="OnClose"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+    </header>
+    <div class="drawer-body">
+        <h2 id="gestion-detail-title">@GestionDisplay.Title(Item)</h2>
+        <div class="type-state"><span>@Item.TipoGestion</span><GestionStatusBadge Value="@GestionDisplay.Status(Item)" /></div>
+        @if (Loading)
+        {
+            <LoadingSkeleton Rows="5" Label="Cargando detalle…" />
+        }
+        else if (Error != null)
+        {
+            <InlineError Message="@Error" OnRetry="OnRetry" />
+        }
+        else
+        {
+            <dl>
+                @if (Item.TipoGestion == "Judicial")
+                { <dt>Nº expediente</dt><dd class="number">@GestionDisplay.Text(Item.ProcesoJudicial?.NumeroExpediente)</dd> }
+                <dt>Cliente</dt><dd>@GestionDisplay.Text(Item.PersonaNombre, "Sin cliente asociado")</dd>
+                <dt>Responsable</dt><dd>@GestionDisplay.Text(Item.ResponsableNombre)</dd>
+                @if (Item.TipoGestion == "Extrajudicial")
+                { <dt>Materia</dt><dd>@GestionDisplay.Text(Item.ProcesoExtrajudicial?.Materia)</dd> }
+                <dt>Fecha de inicio</dt><dd>@Item.FechaInicio.ToString("dd/MM/yyyy")</dd>
+                @if (Item.TipoGestion == "Judicial")
+                {
+                    <dt>Juzgado</dt><dd>@GestionDisplay.Text(JuzgadoNombre, "Sin dato disponible")</dd>
+                    <dt>Secretaría</dt><dd>@GestionDisplay.Text(SecretariaNombre, "Sin dato disponible")</dd>
+                }
+                @if (!string.IsNullOrWhiteSpace(Item.GrupoNombre)) { <dt>Grupo</dt><dd>@Item.GrupoNombre</dd> }
+            </dl>
+            <p class="read-only"><i class="bi bi-info-circle" aria-hidden="true"></i> Vista de consulta. Usá Editar para modificar la gestión.</p>
+        }
+    </div>
+    <footer>
+        <button type="button" class="secondary-action" @onclick="() => OnOpen.InvokeAsync(Item)" @onpointerdown:stopPropagation @onfocusin:stopPropagation><i class="bi bi-folder2-open" aria-hidden="true"></i> Abrir ficha</button>
+        @if (Item.TipoGestion == "Judicial" ? Item.ProcesoJudicial != null : Item.ProcesoExtrajudicial != null)
+        {
+            <button type="button" class="primary-action" @onclick="() => OnMovements.InvokeAsync(Item)"><i class="bi bi-journal-text" aria-hidden="true"></i> Movimientos</button>
+        }
+        <PermisoView Permiso="@Permisos.Gestiones.Editar">
+            <button type="button" class="secondary-action" @onclick="() => OnEdit.InvokeAsync(Item)" @onpointerdown:stopPropagation @onfocusin:stopPropagation><i class="bi bi-pencil-square" aria-hidden="true"></i> Editar</button>
+        </PermisoView>
+        <PermisoView Permiso="@Permisos.Gestiones.Eliminar">
+            <button type="button" class="delete-action" disabled="@(Loading || Deleting)" @onclick="() => OnDelete.InvokeAsync(Item)">
+                <i class="bi bi-trash3" aria-hidden="true"></i> @(Deleting ? "Eliminando…" : "Eliminar")
+            </button>
+        </PermisoView>
+    </footer>
+</aside>
+@code {
+    [Parameter, EditorRequired] public GestionDto Item { get; set; } = new();
+    [Parameter] public bool Loading { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public string? JuzgadoNombre { get; set; }
+    [Parameter] public string? SecretariaNombre { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback OnRetry { get; set; }
+    [Parameter] public EventCallback<GestionDto> OnMovements { get; set; }
+    [Parameter] public EventCallback<GestionDto> OnOpen { get; set; }
+    [Parameter] public EventCallback<GestionDto> OnEdit { get; set; }
+    [Parameter] public EventCallback<GestionDto> OnDelete { get; set; }
+    [Parameter] public bool Deleting { get; set; }
+    private ElementReference CloseButton;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await CloseButton.FocusAsync(preventScroll: true);
+    }
+    private Task HandleKey(KeyboardEventArgs e) => e.Key == "Escape" ? OnClose.InvokeAsync() : Task.CompletedTask;
+}

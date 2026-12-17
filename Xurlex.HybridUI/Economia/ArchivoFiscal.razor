@@ -1,0 +1,318 @@
+@namespace Xurlex.HybridUI.Economia
+@using System.Net.Http.Json
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@inject IJSRuntime JS
+@inject IServiceProvider Servicios
+@inject Microsoft.Extensions.Logging.ILogger<ArchivoFiscal> Logger
+@using Microsoft.Extensions.Logging
+@implements IDisposable
+
+@if (FilasEnListado)
+{
+    @if (Mensaje is not null) { <tr><td colspan="@(Ambiente == "Homologacion" ? 11 : 10)" role="status">@Mensaje</td></tr> }
+    @foreach (var f in Filas)
+    {
+        <tr @key="f">
+            @if (Ambiente == "Homologacion")
+            {
+                <td>@TipoVisible(f.Tipo) <small class="text-muted">(@f.Tipo)</small></td><th scope="row">@Numero(f)</th><td>@Fecha(f)</td><td>@(f.Emisor ?? f.Cuit) @if (f.Emisor is not null) { <small class="d-block">Padrón local actual</small> }</td>
+                <td>@(f.Receptor ?? "No disponible")</td><td class="text-nowrap">@Importe(f, "ImpTotal") @Dato(f, "MonId")</td><td>No disponible</td>
+                <td>Autorizado</td><td>Recuperado de ARCA</td><td>@Dato(f, "CodAutorizacion")<small class="d-block">Vence @FechaFiscal(f, "FchVto")</small></td>
+            }
+            else
+            {
+                <td>@Numero(f)</td><td>@Fecha(f)</td><td>@(f.Emisor ?? f.Cuit) @if (f.Emisor is not null) { <small class="d-block">Padrón local actual</small> }</td><td>@(f.Receptor ?? "No disponible")</td>
+                <td>@TipoVisible(f.Tipo)</td><td>No disponible</td><td class="text-end text-nowrap">@Importe(f, "ImpTotal") @Dato(f, "MonId")</td>
+                <td>Autorizado <small class="d-block">Recuperado de ARCA · Producción</small></td>
+                <td>@Dato(f, "CodAutorizacion")<small class="d-block">@FechaFiscal(f, "FchVto")</small></td>
+            }
+            <td class="text-nowrap">
+                <button class="btn btn-sm btn-link" disabled="@Ocupado" @onclick="() => Detalle(f)">Ver</button>
+                <button class="btn btn-sm btn-link" disabled="@Ocupado" @onclick="() => PdfAsync(f, false)">Ver PDF</button>
+<button type="button" class="btn btn-sm btn-outline-secondary" aria-label="Acciones adicionales" aria-expanded="@(Menu == f)" @onclick="() => Menu = Menu == f ? null : f">···</button>
+            </td>
+        </tr>
+        <FilaAcciones Abierta="@(Menu == f)" Columnas='@(Ambiente == "Homologacion" ? 11 : 10)' Cerrar="() => Menu = null">
+                    <button class="btn btn-sm btn-link" disabled="@Ocupado" @onclick="() => PdfAsync(f, true)">Descargar</button>
+                    <button class="btn btn-sm btn-link" @onclick="() => VerificacionArca.AbrirArchivo(Workspace, Ambiente, f.Cuit, f.Punto, f.Tipo, f.Numero)">Verificación ARCA</button>
+                    @if (Ocupado) { <button class="btn btn-sm btn-link" @onclick="Cancelar">Cancelar</button> }
+                        </FilaAcciones>
+    }
+}
+else
+{
+<section class="d-flex flex-column gap-2 overflow-hidden">
+    @if (Informe)
+    {
+        <p class="small mb-0"><strong>Ambiente: Producción.</strong> Cobertura parcial. Se muestran autorizaciones con ambiente de producción confirmado en el archivo fiscal. Período sin conciliación certificada.</p>
+        <form class="d-flex flex-wrap gap-2 align-items-end" @onsubmit="CargarAsync" @onsubmit:preventDefault>
+            <label>Período <input class="form-control form-control-sm" type="month" value="@Periodo" @onchange="CambiarPeriodo" disabled="@Ocupado" required /></label>
+            <label>Profesional
+                <select class="form-select form-select-sm" @bind="Cuit" @bind:after="CambiarEmisor" disabled="@Ocupado">
+                    <option value="">Todos</option>
+                    @foreach (var emisor in Opciones.Emisores) { <option value="@emisor.Cuit">@emisor.Nombre · @emisor.Cuit</option> }
+                </select>
+            </label>
+            <label>Punto
+                <select class="form-select form-select-sm" @bind="Punto" @bind:after="InvalidarInforme" disabled="@Ocupado">
+                    <option value="">Todos</option>
+                    @foreach (var punto in PuntosEmisor) { <option value="@punto.Numero">@punto.Numero.ToString("D4") · @punto.Origen</option> }
+                </select>
+            </label>
+            <label>Tipo
+                <select class="form-select form-select-sm" @bind="Tipo" @bind:after="InvalidarInforme" disabled="@Ocupado">
+                    <option value="">Todos</option>
+                    @foreach (var tipo in Opciones.Tipos) { <option value="@tipo.Codigo">@tipo.Nombre</option> }
+                </select>
+            </label>
+            <button class="btn btn-sm btn-primary" disabled="@Ocupado">Consultar</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Consulta is null)" @onclick='() => DescargarAsync("xlsx")'>Excel</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(Ocupado || Consulta is null)" @onclick='() => DescargarAsync("pdf")'>PDF</button>
+        </form>
+        @if (AvisoCatalogo is not null) { <p class="small mb-0" role="status">@AvisoCatalogo</p> }
+    }
+    else { <h3 class="h6">Recuperados de ARCA · @Ambiente</h3> }
+    @if (Informe && Filas.Length > 0)
+    {
+        @foreach (var total in Filas.GroupBy(f => Dato(f, "MonId") ?? "Sin moneda"))
+        {
+            <p class="small mb-0">@total.Key · Neto @Total(total, "ImpNeto") · IVA @Total(total, "ImpIVA") · Exento @Total(total, "ImpOpEx") · No gravado @Total(total, "ImpTotConc") · Tributos @Total(total, "ImpTrib") · <strong>Total @Total(total, "ImpTotal")</strong></p>
+        }
+        @foreach (var grupo in Filas.SelectMany(f => (f.Desglose?.GetValueOrDefault("Iva") ?? []).Select(a => (Fila: f, Campos: a.Split(" / "))))
+            .GroupBy(a => (Moneda: Dato(a.Fila, "MonId"), Codigo: CampoAlicuota(a.Campos, "Id"))))
+        {
+            <p class="small mb-0">@grupo.Key.Moneda · Alícuota ARCA @grupo.Key.Codigo · Base @grupo.Sum(a => Signo(a.Fila.Tipo) * Decimal(CampoAlicuota(a.Campos, "BaseImp"))).ToString("N2", Argentina) · IVA @grupo.Sum(a => Signo(a.Fila.Tipo) * Decimal(CampoAlicuota(a.Campos, "Importe"))).ToString("N2", Argentina)</p>
+        }
+        @if (Filas.Any(f => Decimal(Dato(f, "ImpIVA")) != 0 && (f.Desglose?.GetValueOrDefault("Iva")?.Length ?? 0) == 0))
+        { <p class="small mb-0">Hay comprobantes con IVA total y sin desglose por alícuota.</p> }
+    }
+    @if (Ocupado)
+    {
+        <p role="status">Procesando informe… <button type="button" @onclick="Cancelar">Cancelar</button></p>
+    }
+    else if (Informe && Consulta is not null && Filas.Length == 0 && Mensaje is null)
+    { <p role="status">Sin comprobantes. Neto, IVA y total 0,00. Cobertura parcial.</p> }
+    @if (Mensaje is not null) { <p role="status">@Mensaje</p> }
+    <div class="overflow-auto">
+        <table class="table table-sm align-middle">
+            <thead><tr><th>Fecha</th><th>Tipo</th><th>Número</th><th>Receptor local</th><th>Documento</th><th>Neto</th><th>IVA / alícuotas</th><th>Exento</th><th>No gravado</th><th>Tributos</th><th>Total</th><th>Acciones</th></tr></thead>
+            <tbody>
+                @foreach (var f in Filas)
+                {
+                    <tr><td>@Fecha(f)</td><td>@f.Tipo</td><td>@Numero(f)</td><td>@f.Receptor</td><td>@Dato(f,"DocNro")</td>
+                        <td>@Importe(f,"ImpNeto")</td><td>@Importe(f,"ImpIVA") @Alicuotas(f)</td>
+                        <td>@Importe(f,"ImpOpEx")</td><td>@Importe(f,"ImpTotConc")</td><td>@Importe(f,"ImpTrib")</td><td>@Importe(f,"ImpTotal") @Dato(f,"MonId")</td>
+                        <td class="text-nowrap">
+                            <button class="btn btn-sm btn-link" @onclick="() => Detalle(f)">Detalle</button>
+                            <button class="btn btn-sm btn-link" @onclick="() => PdfAsync(f, false)">Ver PDF</button>
+                            <button class="btn btn-sm btn-link" @onclick="() => PdfAsync(f, true)">Descargar</button>
+                            <button class="btn btn-sm btn-link" @onclick="() => VerificacionArca.AbrirArchivo(Workspace, Ambiente, f.Cuit, f.Punto, f.Tipo, f.Numero)">Verificación ARCA</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
+}
+
+@code {
+    private Fila? Menu;
+    [Parameter] public string Ambiente { get; set; } = "Produccion";
+    [Parameter] public bool Informe { get; set; }
+    [Parameter] public bool FilasEnListado { get; set; }
+    private sealed record Fila(string Cuit, int Punto, int Tipo, long Numero, Dictionary<string,string> Datos,
+        Dictionary<string,string[]>? Desglose, string[] Asociados, string? Receptor, string? Emisor);
+    private readonly CancellationTokenSource Vida = new();
+    private Fila[] Filas = [];
+    private string Periodo = DateTime.Today.ToString("yyyy-MM");
+    private string? Cuit, Consulta, Mensaje;
+    private int? Punto, Tipo;
+    private bool Ocupado;
+    private CancellationTokenSource? Operacion;
+    private string Ruta => $"api/facturacion-v2/archivo-fiscal?ambiente={Ambiente}";
+    private sealed record Emisor(int Id, string Nombre, string Cuit);
+    private sealed record TipoFiscal(int Codigo, string Nombre);
+    private sealed record CatalogoFiscal(Emisor[] Emisores, TipoFiscal[] Tipos);
+    private CatalogoFiscal Opciones = new([], []);
+    private sealed record OpcionPunto(int Numero, string Origen);
+    private sealed record PuntoArca(int Numero, string Modalidad, bool Bloqueado, DateOnly? Baja);
+    private sealed record CatalogoArca(PuntoArca[] Puntos);
+    private sealed record DiagnosticoArca(CatalogoArca? Catalogo);
+    private OpcionPunto[] PuntosEmisor = [];
+    private string? AvisoCatalogo;
+    protected override async Task OnInitializedAsync()
+    {
+        if (Informe)
+            await EjecutarAsync(async ct =>
+            {
+                using var respuesta = await Sender.SendAsync(HttpMethod.Get, "api/facturacion-v2/verificacion/opciones", cancellationToken: ct);
+                respuesta.EnsureSuccessStatusCode();
+                Opciones = await respuesta.Content.ReadFromJsonAsync<CatalogoFiscal>(cancellationToken: ct) ?? Opciones;
+            });
+        if (Informe) await CargarPuntosAsync();
+        await CargarAsync();
+    }
+
+    private async Task CambiarEmisor()
+    {
+        Punto = null;
+        Consulta = null;
+        Filas = [];
+        PuntosEmisor = [];
+        await CargarPuntosAsync();
+        await CargarAsync();
+    }
+    private void CambiarPeriodo(ChangeEventArgs e)
+    {
+        Periodo = e.Value?.ToString() ?? "";
+        InvalidarInforme();
+    }
+
+    private void InvalidarInforme()
+    {
+        Consulta = null;
+        Filas = [];
+        Mensaje = null;
+    }
+    private static string TipoVisible(int tipo) => tipo switch
+    {
+        1 => "Factura A", 6 => "Factura B", 11 => "Factura C",
+        2 => "Nota de débito A", 7 => "Nota de débito B", 12 => "Nota de débito C",
+        3 => "Nota de crédito A", 8 => "Nota de crédito B", 13 => "Nota de crédito C",
+        _ => $"Tipo fiscal {tipo}"
+    };
+    private static string Numero(Fila f) => EconomiaApi.NumeroComprobante(f.Tipo, f.Punto, f.Numero);
+    private static string? Dato(Fila f, string clave) => f.Datos.GetValueOrDefault(clave);
+    private static string Fecha(Fila f) => FechaFiscal(f, "CbteFch");
+    private static string FechaFiscal(Fila f, string campo) => DateOnly.TryParseExact(Dato(f, campo), "yyyyMMdd", out var fecha) ? fecha.ToString("dd/MM/yyyy") : "—";
+
+    private static readonly System.Globalization.CultureInfo Argentina = System.Globalization.CultureInfo.GetCultureInfo("es-AR");
+    private static int Signo(int tipo) => tipo is 3 or 8 or 13 or 21 or 43 or 53 or 123 or 208 or 213 ? -1 : 1;
+
+    private static decimal Decimal(string? valor) => decimal.TryParse(valor,
+        System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0m;
+
+    private static string Importe(Fila f, string campo) => Dato(f, campo) is { } valor
+        ? (Signo(f.Tipo) * Decimal(valor)).ToString("N2", Argentina) : "—";
+
+    private static string Total(IEnumerable<Fila> filas, string campo) =>
+        filas.Sum(f => Signo(f.Tipo) * Decimal(Dato(f, campo))).ToString("N2", Argentina);
+
+    private static string Alicuotas(Fila f) => string.Join(" · ", (f.Desglose?.GetValueOrDefault("Iva") ?? [])
+        .Select(linea => linea.Split(" / ")).Select(campos =>
+        {
+            var codigo = CampoAlicuota(campos, "Id");
+            var tasa = codigo switch { "3" => "0 %", "4" => "10,5 %", "5" => "21 %", "6" => "27 %", "8" => "5 %", "9" => "2,5 %", _ => $"Código {codigo}" };
+            return $"{tasa}: {Decimal(CampoAlicuota(campos, "Importe")).ToString("N2", Argentina)}";
+        }));
+
+    private static string? CampoAlicuota(string[] campos, string nombre) =>
+        campos.FirstOrDefault(c => c.StartsWith(nombre + "=", StringComparison.Ordinal))?.Split('=', 2)[1];
+
+    private Task CargarPuntosAsync() => EjecutarAsync(async ct =>
+    {
+        AvisoCatalogo = null;
+        var cuit = Cuit?.Replace("-", "").Trim();
+        using var local = await Sender.SendAsync(HttpMethod.Get,
+            "api/facturacion-v2/archivo-fiscal/puntos-produccion?cuit=" + Uri.EscapeDataString(cuit ?? ""), cancellationToken: ct);
+        local.EnsureSuccessStatusCode();
+        var historicos = await local.Content.ReadFromJsonAsync<OpcionPunto[]>(cancellationToken: ct) ?? [];
+        var puntos = historicos.ToDictionary(p => p.Numero);
+        PuntosEmisor = puntos.Values.OrderBy(p => p.Numero).ToArray();
+        if (Opciones.Emisores.FirstOrDefault(e => e.Cuit == Cuit) is { } emisor)
+        {
+            using var remoto = await Sender.SendAsync(HttpMethod.Get,
+                $"api/facturacion-v2/verificacion/puntos?emisor={emisor.Id}&ambiente=Produccion", cancellationToken: ct);
+            if (!remoto.IsSuccessStatusCode)
+            {
+                AvisoCatalogo = "Catálogo ARCA no disponible. Se conservan los puntos del archivo fiscal.";
+                return;
+            }
+
+            var diagnostico = await remoto.Content.ReadFromJsonAsync<DiagnosticoArca>(cancellationToken: ct);
+            foreach (var p in diagnostico?.Catalogo?.Puntos ?? [])
+                if (p.Numero > 0)
+                    puntos[p.Numero] = new(p.Numero, p.Baja is not null ? "ARCA · Dado de baja" :
+                        p.Bloqueado ? "ARCA · Bloqueado" : $"ARCA · {p.Modalidad}");
+        }
+        PuntosEmisor = puntos.Values.OrderBy(p => p.Numero).ToArray();
+    });
+
+    private async Task CargarAsync()
+    {
+        if (Ocupado) return;
+        var ruta = Informe ? $"{Ruta}&periodo={Uri.EscapeDataString(Periodo)}&punto={Punto}&tipo={Tipo}" : Ruta;
+        if (!string.IsNullOrWhiteSpace(Cuit)) ruta += "&cuit=" + Uri.EscapeDataString(Cuit.Replace("-", "").Trim());
+        await EjecutarAsync(async ct =>
+        {
+            using var r = await Sender.SendAsync(HttpMethod.Get, ruta, cancellationToken: ct);
+            r.EnsureSuccessStatusCode();
+            Filas = await r.Content.ReadFromJsonAsync<Fila[]>(cancellationToken: ct) ?? [];
+            Consulta = ruta;
+        });
+    }
+
+    private void Detalle(Fila f) => VerificacionArcaDetalle.Abrir(Workspace, Numero(f),
+        null, f.Datos, $"Archivo fiscal local · Recuperado de ARCA · {Ambiente}",
+        f.Receptor is null ? null : $"Receptor según padrón local actual: {f.Receptor}", false, null, f.Asociados, soloArchivo: true);
+    private Task DescargarAsync(string formato) => Consulta is null ? Task.CompletedTask :
+        DescargarArchivoAsync(Consulta + "&formato=" + formato, $"iva-ventas.{formato}", true);
+    private Task PdfAsync(Fila f, bool descargar) => DescargarArchivoAsync(
+        $"{Ruta}&cuit={f.Cuit}&punto={f.Punto}&tipo={f.Tipo}&numero={f.Numero}&formato=pdf", $"Recuperado-{Numero(f)}.pdf", descargar);
+
+    private Task DescargarArchivoAsync(string url, string nombre, bool descargar) => EjecutarAsync(async ct =>
+    {
+        using var r = await Sender.SendAsync(HttpMethod.Get, url, cancellationToken: ct);
+        r.EnsureSuccessStatusCode();
+        if (descargar)
+        {
+            await using var contenido = await r.Content.ReadAsStreamAsync(ct);
+            if (Servicios.GetService(typeof(IDescargaFiscalNativa)) is IDescargaFiscalNativa nativa)
+            {
+                await nativa.GuardarAsync(nombre, contenido, ct);
+            }
+            else
+            {
+                using var referencia = new DotNetStreamReference(contenido, leaveOpen: true);
+                await JS.InvokeVoidAsync("downloadFiscalStream", ct, referencia, r.Content.Headers.ContentType?.MediaType, nombre);
+            }
+        }
+        else
+        {
+            var pdf = await EconomiaApi.LeerPdfAsync(r, ct);
+            FacturacionVisorPdf.Abrir(Workspace, nombre, nombre, Convert.ToBase64String(pdf));
+        }
+    });
+    private async Task EjecutarAsync(Func<CancellationToken, Task> accion)
+    {
+        if (Ocupado) return;
+        Ocupado = true;
+        Mensaje = null;
+        using var operacion = CancellationTokenSource.CreateLinkedTokenSource(Vida.Token);
+        operacion.CancelAfter(TimeSpan.FromMinutes(2));
+        Operacion = operacion;
+        Logger.LogInformation("Archivo fiscal iniciado. Informe={Informe}", Informe);
+        try { await accion(operacion.Token); }
+        catch (OperationCanceledException)
+        {
+            if (!Vida.IsCancellationRequested) Mensaje = "La operación se canceló o alcanzó el tiempo máximo.";
+            Logger.LogInformation("Archivo fiscal cancelado.");
+        }
+        catch (Exception e)
+        {
+            Logger.LogWarning("Archivo fiscal falló. Tipo={Tipo} Estado={Estado}", e.GetType().Name, (e as HttpRequestException)?.StatusCode);
+            Mensaje = "No se completó la operación del archivo fiscal.";
+        }
+        finally
+        {
+            Operacion = null;
+            Ocupado = false;
+        }
+    }
+    private void Cancelar() => Operacion?.Cancel();
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

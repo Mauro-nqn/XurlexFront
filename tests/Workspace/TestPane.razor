@@ -1,0 +1,22 @@
+@inject WorkspaceWindowService Workspace
+
+@if (IsList)
+{
+    <input aria-label="Filtro" @bind="_text" />
+    <button @onclick="() => _page++">Página siguiente</button>
+    <output data-page>@_page</output>
+    <button @onclick='() => Open("A")' @onpointerdown:stopPropagation @onfocusin:stopPropagation>Abrir A</button>
+    <button @onclick='() => Open("B")' @onpointerdown:stopPropagation @onfocusin:stopPropagation>Abrir B</button>
+    <button @onclick='() => Open("C")' @onpointerdown:stopPropagation @onfocusin:stopPropagation>Abrir C</button>
+}
+else
+{
+    <input aria-label="Borrador" @bind="_text" />
+}
+
+@code {
+    [Parameter] public bool IsList { get; set; }
+    private string? _text;
+    private int _page = 1;
+    private void Open(string id) => Workspace.Open(new("persona", id, id, typeof(TestPane)));
+}

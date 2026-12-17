@@ -1,0 +1,51 @@
+@inherits MovimientoFormV2Base
+@using IurixBlazor.Components.Ui
+@using Xurlex.HybridUI.Agenda
+<div class="movement-form">
+    @if (FormError != null) { <div role="alert" class="form-error">@FormError @if (MovimientoId.HasValue && Window is null) { <a href="@SavedEditUrl">Abrir el movimiento guardado</a> }</div> }
+    @if (Notice != null) { <p role="status" class="notice">@Notice</p> }
+    @if (!Ready && FormError == null) { <LoadingSkeleton Rows="6" Label="Preparando formulario…" /> }
+    @if (Ready)
+    {
+        <EditForm Model="Modelo" OnValidSubmit="GuardarV2" OnInvalidSubmit="LimpiarAgendamiento">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+            <fieldset disabled="@SavingV2">
+                <section><h2>Datos del movimiento</h2>
+                    <MovimientoDatos Modelo="Modelo" />
+                </section>
+                <section><h2>Escrito y modelo</h2>
+                    <div class="fields"><div><label for="mv-template-search">Buscar modelo / escrito base</label><div class="inline"><input id="mv-template-search" type="search" @bind="TemplateSearch" @bind:event="oninput" /><button type="button" @onclick="SearchTemplates">Buscar</button></div></div>
+                    <div><label for="mv-template">Escrito base</label><InputSelect id="mv-template" @bind-Value="Modelo.EscritoBaseId"><option value="">Sin escrito base</option>@foreach (var template in Templates) { <option value="@template.Id">@template.Titulo</option> }</InputSelect></div></div>
+                    <div class="section-actions">@if (Window is null) { <button type="button" @onclick="OpenEditorV2"><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Abrir editor de escrito</button> } else if (Id.HasValue) { <a href="@($"/gestiones-v2/{Context.Id}/movimientos/{Id}/editar")">Abrir editor de escritos en la vista web</a> }
+                        @if (!string.IsNullOrWhiteSpace(Modelo.EscritoPersonalizadoHtml) || !string.IsNullOrWhiteSpace(Modelo.EscritoPersonalizadoTitulo)) { <button type="button" class="danger" @onclick="EliminarEscritoAsync">Quitar escrito personalizado</button> }
+                    </div>
+                    @if (!string.IsNullOrWhiteSpace(Modelo.EscritoPersonalizadoTitulo)) { <p><strong>@Modelo.EscritoPersonalizadoTitulo</strong></p> }
+                    @if (!string.IsNullOrWhiteSpace(EscritoPersonalizadoResumen)) { <p class="written-preview">@EscritoPersonalizadoResumen</p> }
+                </section>
+                <section><h2>Archivos adjuntos</h2><InputFile OnChange="OnArchivoSeleccionado" multiple />
+                    @foreach (var file in ArchivosTemporales)
+                    { <div class="file"><span><i class="bi bi-paperclip" aria-hidden="true"></i> @file.Nombre</span><div><button type="button" @onclick="() => VerArchivo(file)">Ver</button><button type="button" @onclick="() => DownloadFileV2(file)">Descargar</button><button type="button" class="danger" @onclick="() => EliminarArchivo(file)">Quitar</button></div></div> }
+                </section>
+                @if (Id is { } movimiento)
+                {
+                    <PermisoView Permiso="@Permisos.Agenda.Ver">
+                        <AgendaVinculados GestionId="Context.Id" MovimientoId="movimiento" TituloMovimiento="@Modelo.Titulo" />
+                    </PermisoView>
+                }
+                <footer><button type="submit" @onclick="LimpiarAgendamiento" class="primary" disabled="@SavingV2"><i class="bi bi-floppy" aria-hidden="true"></i> @(SavingV2 ? "Guardando…" : "Guardar movimiento")</button>@if (!Id.HasValue && PuedeAgendar)
+                    { <button type="submit" disabled="@SavingV2" @onclick="PrepararAgendamiento">Guardar y agendar</button> }
+                    <button type="button" @onclick="VolverV2">@(Window is null ? "Volver a Movimientos" : "Cancelar")</button></footer>
+            </fieldset>
+        </EditForm>
+    }
+    else if (FormError != null) { <button type="button" @onclick="VolverV2">@(Window is null ? "Volver a Movimientos" : "Cancelar")</button> }
+</div>
+@if (MostrarModalArchivo && ArchivoSeleccionadoParaVer != null)
+{
+    <div class="file-overlay" role="dialog" aria-modal="true" aria-label="Vista previa de archivo"><div class="file-dialog"><header><h2>@ArchivoSeleccionadoParaVer.Nombre</h2><button type="button" @onclick="() => MostrarModalArchivo = false" aria-label="Cerrar vista previa">Cerrar</button></header>
+        @if (ArchivoSeleccionadoParaVer.TipoMime == "application/pdf") { <iframe title="Vista previa PDF" src="@ArchivoSeleccionadoParaVer.DataUrlBase64"></iframe> }
+        else if (ArchivoSeleccionadoParaVer.TipoMime is "image/png" or "image/jpeg" or "image/gif" or "image/webp") { <img alt="@ArchivoSeleccionadoParaVer.Nombre" src="@ArchivoSeleccionadoParaVer.DataUrlBase64" /> }
+        else { <p>Vista previa no disponible para este formato.</p> }
+        </div></div>
+}

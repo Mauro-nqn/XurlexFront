@@ -1,4 +1,4 @@
-﻿using IurixBlazor.Pages;
+using IurixBlazor.Pages;
 using IurixBlazor.Services;
 using IurixBlazor.Shared.Dtos;
 using IurixBlazor.Shared.Helpers;
@@ -80,7 +80,12 @@ namespace IurixBlazor.Pages
             }
             else
             {
-                actualizado = await RolService.ActualizarRolAsync(RolSeleccionado);
+                try { actualizado = await RolService.ActualizarRolAsync(RolSeleccionado); }
+                catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.Forbidden)
+                {
+                    await Toast(error.Message, "error");
+                    return;
+                }
                 if (actualizado != null)
                 {
                     var idx = Roles.FindIndex(r => r.Id == actualizado.Id);

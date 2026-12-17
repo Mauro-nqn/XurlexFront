@@ -1,0 +1,66 @@
+@namespace Xurlex.HybridUI.Workspace
+@implements IAsyncDisposable
+@inject WorkspaceWindowService Workspace
+@inject IJSRuntime JS
+
+@if (MostrarAvisos && Workspace.Success is { } aviso)
+{
+    <WorkspaceSuccessMessage @key="aviso" Message="aviso" />
+}
+
+@if (Workspace.ConfirmationFor(Origin) is { } prompt)
+{
+    <div class="aviso-capa" data-origin="@(Origin is null ? "global" : "local")" @key="prompt">
+        <dialog @ref="Dialog" class="aviso-dialogo" aria-label="@prompt.Title" @onkeydown="e => Tecla(e, prompt)">
+            <h2><span aria-hidden="true">@(prompt.Destructive ? "⚠" : "ⓘ")</span> @prompt.Title</h2>
+            <p>@prompt.Message</p>
+            @if (!string.IsNullOrWhiteSpace(prompt.Detail)) { <div class="aviso-detalle">@prompt.Detail</div> }
+            <div class="aviso-acciones">
+                <button type="button" class="btn btn-sm btn-outline-secondary" autofocus data-cancel
+                        @onclick="() => Workspace.ResolveConfirmation(Origin, prompt, false)">@prompt.Cancel</button>
+                <button type="button" class="btn btn-sm @(prompt.Destructive ? "btn-danger" : "btn-primary")"
+                        @onclick="() => Workspace.ResolveConfirmation(Origin, prompt, true)">@prompt.Accept</button>
+            </div>
+        </dialog>
+    </div>
+}
+
+@code {
+    [Parameter] public WorkspaceWindowState? Origin { get; set; }
+    [Parameter] public bool MostrarAvisos { get; set; }
+    private ElementReference Dialog;
+    private IJSObjectReference? Module;
+    private WorkspaceConfirmation? Mostrado;
+    protected override void OnInitialized() => Workspace.Changed += Render;
+    private void Render() => _ = InvokeAsync(StateHasChanged);
+    private void Tecla(KeyboardEventArgs e, WorkspaceConfirmation prompt)
+    {
+        if (e.Key == "Escape") Workspace.ResolveConfirmation(Origin, prompt, false);
+    }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var prompt = Workspace.ConfirmationFor(Origin);
+        if (ReferenceEquals(prompt, Mostrado)) return;
+        Mostrado = prompt;
+        if (prompt is null) return;
+        try
+        {
+            Module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Xurlex.HybridUI/js/workspace-dialog.js");
+            await Module.InvokeVoidAsync("mostrar", Dialog, Origin is not null);
+        }
+        catch (Exception ex) when (ex is JSException or OperationCanceledException)
+        {
+            Workspace.ResolveConfirmation(Origin, prompt, false);
+        }
+    }
+    public async ValueTask DisposeAsync()
+    {
+        Workspace.Changed -= Render;
+        Workspace.CancelConfirmation(Origin);
+        if (Module is not null)
+        {
+            try { await Module.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+}

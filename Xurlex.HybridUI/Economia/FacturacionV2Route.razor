@@ -1,0 +1,46 @@
+@page "/facturacion-v2"
+@namespace Xurlex.HybridUI.Economia
+@using Xurlex.HybridUI.Workspace
+@using Xurlex.HybridUI.Presupuestos
+@layout AdminLayout
+@using IurixBlazor.Shared.Helpers
+@attribute [Authorize(Policy = Permisos.Facturas.Ver)]
+@inject WorkspaceWindowService Workspace
+@inject Microsoft.Extensions.Logging.ILogger<FacturacionV2Route> Logger
+@inject Microsoft.AspNetCore.Components.NavigationManager Navigation
+@using Microsoft.Extensions.Logging
+
+<PageTitle>Facturación V2</PageTitle>
+@code {
+    protected override void OnInitialized()
+    {
+        Logger.LogInformation("[FACTURACION-V2] Ruta autorizada: registrando FacturacionV2Listado");
+        var path = Navigation.ToBaseRelativePath(Navigation.Uri).TrimEnd('/');
+        if (path == "facturacion-v2/nueva")
+        {
+            Nueva(Workspace);
+            return;
+        }
+        var ventana = Listado(Workspace);
+        Logger.LogInformation("[FACTURACION-V2] Workspace registró ventana={Ventana} modo={Modo}", ventana.Id, ventana.Mode);
+    }
+
+    public static WorkspaceWindowState Listado(WorkspaceWindowService workspace) =>
+        workspace.Open(new("facturacion-v2", null, "Facturación V2", typeof(FacturacionV2Listado), StartMaximized: true));
+
+    public static void Nueva(WorkspaceWindowService workspace, ClientePresupuesto? cliente = null, int? presupuestoId = null, int? comprobanteId = null, string? accion = null, Guid? homologacionId = null)
+    {
+        var parametros = new Dictionary<string, object> { [nameof(FacturaSimuladaNueva.Interna)] = true };
+        if (homologacionId.HasValue) parametros[nameof(FacturaSimuladaNueva.HomologacionInicial)] = homologacionId.Value;
+        if (comprobanteId.HasValue) parametros[nameof(FacturaSimuladaNueva.ComprobanteInicial)] = comprobanteId.Value;
+        if (accion is not null) parametros[nameof(FacturaSimuladaNueva.AccionInicial)] = accion;
+        if (presupuestoId.HasValue) parametros[nameof(FacturaSimuladaNueva.PresupuestoInicial)] = presupuestoId.Value;
+        if (cliente is not null) parametros[nameof(FacturaSimuladaNueva.ClienteInicial)] = cliente;
+        workspace.Open(new("facturacion-nueva-v2", Guid.NewGuid().ToString(), "Nueva factura", typeof(FacturaSimuladaNueva),
+            parametros, AllowMultiple: true, InitialWidth: 1050));
+    }
+
+    internal static void Ver(WorkspaceWindowService workspace, int id) =>
+        workspace.Open(new("facturacion-v2", $"comprobante-{id}", "Comprobante", typeof(FacturacionV2Consulta),
+            new Dictionary<string, object> { [nameof(FacturacionV2Consulta.Id)] = id }, InitialWidth: 950));
+}

@@ -93,57 +93,18 @@ namespace IurixBlazor.Pages
 
 
 
-        //protected override async Task OnAfterRenderAsync(bool firstRender)
-        //{
-        //    if (firstRender)
-        //    {
-        //        await JS!.InvokeVoidAsync("mostrarModalAgenda");
+        private bool MostrarCalendarioClasico, AbrirCalendarioPendiente;
 
-        //    }
-        //}
-
-
-        //protected override async Task OnAfterRenderAsync(bool firstRender)
-        //{
-        //    if (!firstRender) return;
-
-        //    // ¿ya se mostró en esta pestaña?
-        //    var yaMostrado = await JS!.InvokeAsync<string>("sessionStorage.getItem", "agenda_shown");
-
-        //    if (string.IsNullOrEmpty(yaMostrado))
-        //    {
-        //        await JS!.InvokeVoidAsync("sessionStorage.setItem", "agenda_shown", "1");
-        //        /*await JS!.InvokeVoidAsync("mostrarModalAgenda");*/ // <- tu función existente
-
-        //        // ✅ da tiempo a que el layout/bootstrp termine de acomodar
-        //        await Task.Delay(150);
-
-        //        await OpenAgendaAsync();
-        //    }
-        //}
+        private void OpenAgenda()
+        {
+            MostrarCalendarioClasico = true;
+            AbrirCalendarioPendiente = true;
+        }
 
         protected override async Task OnAfterRenderAsync(bool firstRender)
         {
-            if (!firstRender) return;
-
-            var yaMostrado = await JS!.InvokeAsync<string>("sessionStorage.getItem", "agenda_shown");
-            if (!string.IsNullOrEmpty(yaMostrado)) return;
-
-            await JS!.InvokeVoidAsync("sessionStorage.setItem", "agenda_shown", "1");
-
-            // ✅ cede el frame y deja que Blazor termine renders pendientes
-            await Task.Yield();
-            await Task.Yield();
-
-            await JS!.InvokeVoidAsync("mostrarModalAgenda");
-        }
-
-
-
-
-        private async Task OpenAgendaAsync()
-        {
-            await Task.Delay(50);
+            if (!AbrirCalendarioPendiente) return;
+            AbrirCalendarioPendiente = false;
             await JS!.InvokeVoidAsync("mostrarModalAgenda");
         }
 

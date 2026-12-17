@@ -1,0 +1,314 @@
+@namespace IurixBlazor.Pages
+@attribute [Authorize]
+
+@page "/gestiones/crear-editar/{Id:int?}"
+@inherits CrearEditarGestionBase
+@using IurixBlazor.Services
+@layout AdminLayout
+
+<div class="gestion-form @(Window is null ? "container mt-4" : "workspace-gestion")">
+
+    <div class="gestion-header">
+    <h3>@(Id.HasValue ? "Editar gestión" : "Nueva gestión")</h3>
+
+
+        @if (Id.HasValue && GestionesVentanas.Extensiones?.PartesEditor is not null && Form.TipoGestion is ("Judicial" or "Extrajudicial"))
+        {
+            <button type="button"
+                    title="Ir a Partes"
+                    class="btn btn-secondary"
+                    @onclick="Cancelar">
+                <i class="bi bi-arrow-left-circle"></i> Volver
+            </button>
+        }
+
+    @if (Id.HasValue && GestionesVentanas.Extensiones?.PartesEditor is not null && Form.TipoGestion is ("Judicial" or "Extrajudicial"))
+    {
+        <button type="button"
+                title="Ir a Partes"
+                class="btn btn-outline-secondary"
+                @onclick="AbrirModalPartes">
+            <i class="bi bi-people"></i> Partes
+        </button>
+    }
+
+        @if (Id.HasValue && GestionesVentanas.Extensiones?.PartesEditor is not null)
+        {
+            @if (Form.TipoGestion == "Judicial" && _procesoJudicialId.HasValue)
+            {
+                <button type="button" class="btn btn-outline-secondary"
+                        title="Ir a movimientos"
+                        @onclick="IrAMovimientosDesdeGestion">
+                    <i class="bi bi-book-half"></i> Movimientos
+                </button>
+            }
+            else if (Form.TipoGestion == "Extrajudicial" && _procesoExtrajudicialId.HasValue)
+            {
+                <button type="button" class="btn btn-outline-secondary"
+                        title="Ir a movimientos"
+                        @onclick="IrAMovimientosDesdeGestion">
+                    <i class="bi bi-book-half"></i> Movimientos
+                </button>
+            }
+        }
+
+
+
+    </div>
+
+
+
+
+
+
+
+
+
+    <EditForm EditContext="@ContextoEdicion" OnValidSubmit="Guardar" class="gestion-edit-form"><div class="gestion-body">
+        @if (Cargando)
+        {
+            <p role="status">Cargando formulario…</p>
+        }
+        @if (Listo)
+        {
+        <DataAnnotationsValidator />
+        <ValidationSummary class="text-danger"
+                           style="margin-top:10px; margin-bottom:10px" />
+
+<fieldset disabled="@GuardandoV2"><legend>Datos de gestión</legend><div class="gestion-fields">
+        <div class="gestion-field"><label for="@FieldId(nameof(Form.ResponsableId))">Responsable <span class="text-danger"> *</span></label><InputSelect id="@FieldId(nameof(Form.ResponsableId))" class="form-select" @bind-Value="Form.ResponsableId">
+        
+                <option value="">Seleccione...</option>
+                @foreach (var r in Responsables)
+                {
+                    <option value="@r.Id">@r.Nombre @r.Apellido</option>
+                }
+            </InputSelect>
+            <ValidationMessage For="() => Form.ResponsableId" class="text-danger" />
+        </div>
+
+        
+        <div class="gestion-field"><label for="@FieldId(nameof(PersonaSeleccionada))">Cliente (Persona) <span class="text-danger"> *</span></label><InputSelect id="@FieldId(nameof(PersonaSeleccionada))" class="form-select" TValue="int?" @bind-Value="PersonaSeleccionada">
+        
+                
+                <option value="">Sin cliente</option>
+                @foreach (var persona in Personas)
+                {
+                    <option value="@persona.Id">
+                        @(!string.IsNullOrEmpty(persona.RazonSocial) ? persona.RazonSocial : $"{persona.Apellido}, {persona.Nombre}")
+                    </option>
+                }
+            </InputSelect>
+            <ValidationMessage For="() => Form.PersonaId" class="text-danger" />
+
+
+        </div>
+
+
+
+        <div class="gestion-field"><label for="@FieldId(nameof(Form.PresupuestoId))">Presupuesto</label><InputSelect id="@FieldId(nameof(Form.PresupuestoId))" class="form-select" @bind-Value="Form.PresupuestoId" disabled="@PresupuestosDeshabilitado">
+        
+                <option value="">Sin presupuesto</option>
+                @foreach (var p in PresupuestosFiltrados)
+                {
+                    <option value="@p.Id">@p.Nombre - $@p.Total</option>
+                }
+            </InputSelect>
+
+        </div>
+
+
+
+        <div class="gestion-field"><label for="@FieldId(nameof(Form.GrupoId))">Grupo</label><InputSelect id="@FieldId(nameof(Form.GrupoId))" class="form-select" TValue="int?" @bind-Value="Form.GrupoId">
+        
+                <option value="">Seleccione...</option>
+                @foreach (var g in Grupos)
+                {
+                    <option value="@g.Id">@g.Nombre</option>
+                }
+            </InputSelect>
+
+        </div>
+
+        
+        <div class="gestion-field"><label for="@FieldId(nameof(Form.TipoGestion))">Tipo de gestión <span class="text-danger"> *</span></label><InputSelect id="@FieldId(nameof(Form.TipoGestion))" class="form-select" @bind-Value="Form.TipoGestion">
+        
+                <option value="">Seleccione...</option>
+                <option value="Judicial">Judicial</option>
+                <option value="Extrajudicial">Extrajudicial</option>
+            </InputSelect>
+            <ValidationMessage For="() => Form.TipoGestion" class="text-danger"/>
+        </div>
+
+
+</div></fieldset>
+        <!-- Datos Judicial -->
+        @if (Form.TipoGestion == "Judicial")
+        {
+            <fieldset disabled="@GuardandoV2"><legend>Datos judiciales</legend><div class="gestion-fields">
+            <div class="gestion-field"><label for="@FieldId(nameof(Form.PJ_Caratula))">Carátula<span class="text-danger"> *</span></label><InputText id="@FieldId(nameof(Form.PJ_Caratula))" class="form-control mb-2" placeholder="Carátula" @bind-Value="Form.PJ_Caratula" /></div>
+            <ValidationMessage For="() => Form.PJ_Caratula" class="text-danger"/>
+
+            <div class="gestion-field"><label for="@FieldId(nameof(Form.PJ_NumeroExpediente))">Número Expte.</label><InputText id="@FieldId(nameof(Form.PJ_NumeroExpediente))" class="form-control mb-2" placeholder="Número de Expediente" @bind-Value="Form.PJ_NumeroExpediente" /></div>
+            <ValidationMessage For="() => Form.PJ_NumeroExpediente" class="text-danger" />
+
+            <div class="gestion-field"><label for="@FieldId(nameof(Form.PJ_TipoProcesoId))">Tipo de Proceso<span class="text-danger"> *</span></label><InputSelect id="@FieldId(nameof(Form.PJ_TipoProcesoId))" class="form-select mb-2" @bind-Value="Form.PJ_TipoProcesoId">
+                <option value="">Seleccione...</option>
+                @foreach (var tp in TiposProceso)
+                {
+                    <option value="@tp.Id">@tp.Nombre</option>
+                }
+            </InputSelect></div>
+            <ValidationMessage For="() => Form.PJ_TipoProcesoId" class="text-danger" />
+
+            <div class="gestion-field"><label for="@FieldId(nameof(Form.PJ_DomicilioConstituidoId))">Domicilio Procesal<span class="text-danger"> *</span></label><InputSelect id="@FieldId(nameof(Form.PJ_DomicilioConstituidoId))" class="form-select mb-2" @bind-Value="Form.PJ_DomicilioConstituidoId">
+                <option value="">Seleccione...</option>
+                @foreach (var d in DomiciliosConstituidos)
+                {
+                    <option value="@d.Id">@d.Descripcion</option>
+                }
+            </InputSelect></div>
+            <ValidationMessage For="() => Form.PJ_DomicilioConstituidoId" class="text-danger" />
+
+            <div class="gestion-field"><label for="@FieldId(nameof(Form.PJ_DomicilioElectronicoId))">Domicilio Electronico<span class="text-danger"> *</span></label><InputSelect id="@FieldId(nameof(Form.PJ_DomicilioElectronicoId))" class="form-select mb-2" @bind-Value="Form.PJ_DomicilioElectronicoId">
+                <option value="">Seleccione...</option>
+                @foreach (var d in DomiciliosElectronicos)
+                {
+                    <option value="@d.Id">@d.Descripcion</option>
+                }
+            </InputSelect></div>
+            <ValidationMessage For="() => Form.PJ_DomicilioElectronicoId" class="text-danger" />
+
+
+
+            <!-- Jurisdicción -->
+
+
+            
+            <!-- Jurisdicción -->
+            <div class="gestion-field"><label for="@FieldId(nameof(JurisdiccionSeleccionada))" class="form-label">Jurisdicción<span class="text-danger"> *</span></label><InputSelect id="@FieldId(nameof(JurisdiccionSeleccionada))" class="form-select mb-2" @bind-Value="JurisdiccionSeleccionada">
+                <option value="">Seleccione...</option>
+                @foreach (var j in Jurisdicciones)
+                {
+                    <option value="@j.Id">@j.Nombre</option>
+                }
+            </InputSelect></div>
+            <ValidationMessage For="() => Form.PJ_JurisdiccionId" class="text-danger" />
+
+            <!-- Circunscripción -->
+
+
+
+            
+            <!-- Circunscripción -->
+            <div class="gestion-field"><label for="@FieldId(nameof(CircunscripcionSeleccionada))" class="form-label">Circunscripción</label><InputSelect id="@FieldId(nameof(CircunscripcionSeleccionada))" class="form-select mb-2"
+                         @bind-Value="CircunscripcionSeleccionada"
+                         disabled="@(!(Circunscripciones?.Any() ?? false))">
+                <option value="">Seleccione...</option>
+                @foreach (var c in Circunscripciones)
+                {
+                    <option value="@c.Id">@c.Nombre</option>
+                }
+            </InputSelect></div>
+
+            <!-- Juzgado -->
+
+
+
+            
+            <!-- Juzgado -->
+            <div class="gestion-field"><label for="@FieldId(nameof(JuzgadoSeleccionado))" class="form-label">Juzgado</label><InputSelect id="@FieldId(nameof(JuzgadoSeleccionado))" class="form-select mb-2"
+                         @bind-Value="JuzgadoSeleccionado"
+                         disabled="@(!(Juzgados?.Any() ?? false))">
+                <option value="">Seleccione...</option>
+                @foreach (var j in Juzgados)
+                {
+                    <option value="@j.Id">@j.Nombre</option>
+                }
+            </InputSelect></div>
+
+            <!-- Secretaría -->
+            <div class="gestion-field"><label for="@FieldId(nameof(Form.PJ_SecretariaId))" class="form-label">Secretaría</label><InputSelect id="@FieldId(nameof(Form.PJ_SecretariaId))" class="form-select mb-2" @bind-Value="Form.PJ_SecretariaId" disabled="@(!(Secretarias?.Any() ?? false))">
+                <option value="">Seleccione...</option>
+                @foreach (var s in Secretarias)
+                {
+                    <option value="@s.Id">@s.Nombre</option>
+                }
+            </InputSelect></div>
+            <ValidationMessage For="() => Form.PJ_SecretariaId" class="text-danger" />
+
+
+            <div class="gestion-field"><label for="@FieldId(nameof(Form.PJ_EstadoId))">Estado<span class="text-danger"> *</span></label><InputSelect id="@FieldId(nameof(Form.PJ_EstadoId))" class="form-select mb-2" @bind-Value="Form.PJ_EstadoId">
+                <option value="">Seleccione...</option>
+                @foreach (var e in EstadosJudiciales)
+                {
+                    <option value="@e.Id">@e.Nombre</option>
+                }
+            </InputSelect></div>
+            <ValidationMessage For="() => Form.PJ_EstadoId" class="text-danger" />
+
+<!-- Nuevos datos // Solo si proceso judicial != null - solo al editar-->
+
+            @if (_procesoJudicialId != null) {
+
+                if (Form.PJ_EsApremio)
+                {
+                    <div class="gestion-field"><label for="@FieldId(nameof(Form.PJ_NumeroCertificadoDeuda))">N° Certificado </label><InputText id="@FieldId(nameof(Form.PJ_NumeroCertificadoDeuda))" class="form-control mb-2" placeholder="N° Certificado" @bind-Value="Form.PJ_NumeroCertificadoDeuda" /></div>
+
+
+                    <div class="gestion-field"><label for="@FieldId(nameof(Form.PJ_FechaEmisionCertificado))">Fecha Emisión Certificado </label><InputDate id="@FieldId(nameof(Form.PJ_FechaEmisionCertificado))" @bind-Value="Form.PJ_FechaEmisionCertificado"
+                    TValue="DateTime ?"
+                    class="form-control mb-2" /></div>
+                }
+
+            <div class="gestion-field"><label for="@FieldId(nameof(Form.PJ_MontoDemanda))">Monto Demanda </label><InputNumber id="@FieldId(nameof(Form.PJ_MontoDemanda))" @bind-Value="Form.PJ_MontoDemanda"
+                             TValue="decimal?"
+                             class="form-control mb-2"
+                             placeholder="Monto Demanda" /></div>
+
+            <div class="gestion-field"><label for="@FieldId(nameof(Form.PJ_FechaLiquidacion))">Fecha Liquidación</label><InputDate id="@FieldId(nameof(Form.PJ_FechaLiquidacion))" @bind-Value="Form.PJ_FechaLiquidacion"
+                       TValue="DateTime ?"
+                       class="form-control mb-2" /></div>
+            
+            }
+
+        </div></fieldset>
+}
+        else if (Form.TipoGestion == "Extrajudicial")
+        {
+            <fieldset disabled="@GuardandoV2"><legend>Datos extrajudiciales</legend><div class="gestion-fields">
+            <div class="gestion-field"><label for="@FieldId(nameof(Form.EX_Tipo))">Tipo<span class="text-danger"> *</span></label><InputText id="@FieldId(nameof(Form.EX_Tipo))" class="form-control mb-2" placeholder="Tipo" @bind-Value="Form.EX_Tipo" /></div>
+            <ValidationMessage For="() => Form.EX_Tipo" class="text-danger" />
+
+            <div class="gestion-field"><label for="@FieldId(nameof(Form.EX_Materia))">Materia<span class="text-danger"> *</span></label><InputText id="@FieldId(nameof(Form.EX_Materia))" class="form-control mb-2" placeholder="Materia" @bind-Value="Form.EX_Materia" /></div>
+            <ValidationMessage For="() => Form.EX_Materia" class="text-danger" />
+
+            <div class="gestion-field"><label for="@FieldId(nameof(Form.EX_EstadoId))">Estado</label><InputSelect id="@FieldId(nameof(Form.EX_EstadoId))" class="form-select mb-2" @bind-Value="Form.EX_EstadoId">
+                <option value="">Seleccione...</option>
+                @foreach (var e in EstadosExtrajudiciales)
+                {
+                    <option value="@e.Id">@e.Nombre</option>
+                }
+            </InputSelect></div>
+            
+        </div></fieldset>
+}
+        }
+</div>
+<footer class="gestion-actions">
+    @if (ErrorV2 is not null)
+    {
+        <p class="gestion-error" role="alert">@ErrorV2</p>
+    }
+    <button type="submit" class="btn btn-sm btn-primary" disabled="@(GuardandoV2 || !Listo)"><i class="bi bi-floppy2"></i> Guardar</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="Cancelar" disabled="@GuardandoV2">Cancelar</button>
+</footer>
+</EditForm>
+
+@if (MostrarModalPartes && GestionesVentanas.Extensiones?.PartesEditor is { } partesEditor)
+{
+    <DynamicComponent Type="partesEditor" Parameters="@(new Dictionary<string, object> {
+        ["ProcesoJudicialId"] = _procesoJudicialId!, ["ProcesoExtrajudicialId"] = _procesoExtrajudicialId!,
+        ["TipoGestion"] = Form.TipoGestion!, ["OnClose"] = EventCallback.Factory.Create(this, CerrarModalPartes) })" />
+}
+</div>

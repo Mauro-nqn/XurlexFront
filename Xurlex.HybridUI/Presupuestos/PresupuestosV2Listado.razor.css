@@ -1,0 +1,30 @@
+﻿.documento { display:flex; flex-direction:column; height:100%; min-height:0; min-width:0; padding:.65rem; gap:.55rem; font-size:.87rem; }
+.documento-cabecera,.documento-pie { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+.documento-cabecera { justify-content:space-between; border-bottom:1px solid #d7e2ee; padding-bottom:.45rem; }
+.documento-cabecera h1 { font-size:1.15rem; color:#213c57; margin:0; }
+.documento-cabecera span { color:#475f77; }
+.documento-filtros { display:flex; flex-wrap:wrap; align-items:end; gap:.4rem .6rem; }
+.documento-filtros label:first-child { flex:1 1 13rem; }
+.documento-filtros label:not(:first-child) { flex:0 1 9rem; min-width:7rem; }
+.documento-cuerpo { flex:1 1 auto; min-height:3rem; overflow:auto; border:1px solid #d7e2ee; border-radius:.35rem; }
+.documento-cuerpo thead th { position:sticky; top:0; background:#eaf1f7; color:#213c57; white-space:nowrap; }
+.documento-cuerpo th,.documento-cuerpo td { padding:.4rem .55rem; }
+.documento-pie { margin-top:auto; }
+.acciones-listado { display:flex; flex-wrap:wrap; gap:.35rem; }
+tbody tr { cursor:pointer; }
+.filtros-avanzados { flex:1 0 100%; }
+.filtros-avanzados summary { color:#355571; cursor:pointer; }
+.filtros-panel { display:flex; flex-wrap:wrap; align-items:end; gap:.5rem; padding:.45rem; background:#f3f7fa; }
+.filtros-panel label { flex:1 1 9rem; }
+.indicador { display:inline-block; font-size:.78rem; color:#355571; margin-inline:.25rem; font-weight:500; white-space:nowrap; }
+
+.documento-cuerpo table { margin-bottom:0; }
+.documento-cuerpo th[scope=row] { min-width:9rem; overflow-wrap:anywhere; }
+.documento-cuerpo td:nth-child(3) { min-width:7rem; overflow-wrap:anywhere; }
+.documento-cuerpo td:nth-child(2), .documento-cuerpo td:nth-child(5) { white-space:nowrap; }
+.indicador { display:inline-flex; align-items:center; gap:.25rem; margin:0; font-size:.85rem; }
+.sin-indicador { color:#596b7d; }
+.acciones-fila { display:flex; gap:.25rem; }
+.acciones-celda { width:1%; }
+.acciones-detalle .acciones-fila { justify-content:flex-end; flex-wrap:wrap; }
+.acciones-detalle td { background:#f4f8fc; }

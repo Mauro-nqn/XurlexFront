@@ -1,0 +1,14 @@
+@page "/agenda-v2/configuracion"
+@namespace Xurlex.HybridUI.Agenda
+@attribute [Authorize(Policy = "Agenda.Ver")]
+@layout AdminLayout
+@using Xurlex.HybridUI.Workspace
+@inject WorkspaceWindowService Workspace
+
+<PageTitle>Configuración de agenda | Xurlex</PageTitle>
+
+@code {
+    protected override void OnInitialized() => Abrir();
+    private void Abrir() => AbrirEn(Workspace);
+    public static void AbrirEn(WorkspaceWindowService workspace) => workspace.Open(new("agenda-config", null, "Configuración de agenda", typeof(AgendaConfiguracion), InitialWidth: 850));
+}

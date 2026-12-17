@@ -1,0 +1,15 @@
+.workspace-host { display:grid; grid-template-rows:minmax(0,1fr) auto auto; min-height:0; min-width:0; border:1px solid #d9e1ea; border-radius:8px; overflow:hidden; background:#edf2f7; color:#293e55; }
+.workspace-stage { position:relative; isolation:isolate; min-height:0; min-width:0; overflow:hidden; }
+.workspace-page,.workspace-surfaces { position:absolute; inset:0; }
+.workspace-page { overflow:auto; padding:1rem; background:#fff; }
+.empty-stage { display:grid; height:100%; place-content:center; padding:1rem; text-align:center; }
+.workspace-dialog {
+    max-width: min(30rem, calc(100% - 2rem));
+    padding: 1.2rem;
+    border: 1px solid #cbd5e1;
+    border-radius: .55rem;
+    color: #263b50;
+}
+.workspace-dialog::backdrop { background: rgb(17 32 49 / .42); }
+.workspace-dialog h2 { font-size: 1.15rem; }
+.workspace-dialog button { margin: .25rem .25rem 0 0; }

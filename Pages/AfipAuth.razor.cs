@@ -1,4 +1,4 @@
-﻿using IurixBlazor.Services;
+using IurixBlazor.Services;
 using IurixBlazor.Services.Interfaces;
 using IurixBlazor.Shared.Dtos;
 using IurixBlazor.Shared.Services;
@@ -33,12 +33,12 @@ public class AfipAuthBase : ComponentBase
 
 
     // Helpers de estado (Homologación)
-    protected bool TieneClaveHomol => !string.IsNullOrWhiteSpace(AfipAuth?.RSA_PKEY);
-    protected bool TieneCertHomol => !string.IsNullOrWhiteSpace(AfipAuth?.CERT_X509);
+    protected bool TieneClaveHomol => AfipAuth?.TieneClaveHomol == true;
+    protected bool TieneCertHomol => AfipAuth?.TieneCertHomol == true;
 
     // Helpers de estado (Producción)
-    protected bool TieneClaveProd => !string.IsNullOrWhiteSpace(AfipAuth?.RSA_PKEY_PROD);
-    protected bool TieneCertProd => !string.IsNullOrWhiteSpace(AfipAuth?.CERT_X509_PROD);
+    protected bool TieneClaveProd => AfipAuth?.TieneClaveProd == true;
+    protected bool TieneCertProd => AfipAuth?.TieneCertProd == true;
 
     // Reglas UI (Homologación)
     protected bool PuedeGenerarSolicitudHomol => !TieneClaveHomol && !TieneCertHomol;    // genera clave+CSR
@@ -97,12 +97,30 @@ public class AfipAuthBase : ComponentBase
 
 
 
+    private async Task<bool> GuardarCambiosAsync(AfipAuthCambioDto cambio)
+    {
+        try
+        {
+            AfipAuth = await AfipAuthService.GuardarAsync(cambio);
+            ActualizarEstados();
+            return true;
+        }
+        catch (HttpRequestException ex)
+        {
+            var mensaje = ex.StatusCode == System.Net.HttpStatusCode.Forbidden
+                ? "No tenés permisos para administrar las credenciales de este profesional."
+                : "No se guardaron los cambios. Revisá que el certificado y la clave RSA correspondan al mismo par.";
+            await JS.InvokeVoidAsync("alert", mensaje);
+            return false;
+        }
+    }
+
     private void ActualizarEstados()
     {
-        EstadoCertificadoHomologacion = string.IsNullOrEmpty(AfipAuth.CERT_X509) ? "No cargado" : "Cargado";
-        EstadoRsaHomologacion = string.IsNullOrEmpty(AfipAuth.RSA_PKEY) ? "No generada" : "Generada";
-        EstadoCertificadoProduccion = string.IsNullOrEmpty(AfipAuth.CERT_X509_PROD) ? "No cargado" : "Cargado";
-        EstadoRsaProduccion = string.IsNullOrEmpty(AfipAuth.RSA_PKEY_PROD) ? "No generada" : "Generada";
+        EstadoCertificadoHomologacion = !AfipAuth.TieneCertHomol ? "No cargado" : "Cargado";
+        EstadoRsaHomologacion = !AfipAuth.TieneClaveHomol ? "No generada" : "Generada";
+        EstadoCertificadoProduccion = !AfipAuth.TieneCertProd ? "No cargado" : "Cargado";
+        EstadoRsaProduccion = !AfipAuth.TieneClaveProd ? "No generada" : "Generada";
     }
 
     //protected async Task GenerarSolicitudHomologacion()
@@ -213,8 +231,7 @@ public class AfipAuthBase : ComponentBase
         var rsa = await CertService.GenerarClavePrivadaAsync();
 
         // Guardar clave privada en AFIP Auth
-        AfipAuth.RSA_PKEY = rsa;
-        await AfipAuthService.GuardarAsync(AfipAuth);
+        if (!await GuardarCambiosAsync(new(AfipAuth.UsuarioId, RSA_PKEY: rsa))) return;
         EstadoRsaHomologacion = "Generada";
 
         // ✅ Generar CSR PEM estándar
@@ -329,12 +346,6 @@ protected static bool CertMatchesPrivateKey(string pemPrivateKey, X509Certificat
         }
 
         // 2) (Opcional) Validar que el cert matchee la clave privada cargada
-        if (!string.IsNullOrWhiteSpace(AfipAuth.RSA_PKEY) &&
-            !CertMatchesPrivateKey(AfipAuth.RSA_PKEY, cert))
-        {
-            await JS.InvokeVoidAsync("alert", "El certificado no corresponde a la clave privada actual. Revisá la clave/CSR.");
-            return;
-        }
 
         // 3) CN: autocompletar o advertir si difiere
         var cnFromCert = GetCertCN(cert);
@@ -354,8 +365,7 @@ protected static bool CertMatchesPrivateKey(string pemPrivateKey, X509Certificat
         }
 
         // 4) Guardar (el backend calculará emisión/vencimiento si ya implementaste el parseo)
-        AfipAuth.CERT_X509 = content;
-        AfipAuth = await AfipAuthService.GuardarAsync(AfipAuth);
+        if (!await GuardarCambiosAsync(new(AfipAuth.UsuarioId, CERT_X509: content))) return;
 
         EstadoCertificadoHomologacion = "Cargado";
 
@@ -429,11 +439,6 @@ protected static bool CertMatchesPrivateKey(string pemPrivateKey, X509Certificat
             }
 
             // 2) Verificar que el cert corresponda a la clave privada (opcional, recomendado)
-            if (!string.IsNullOrWhiteSpace(AfipAuth.RSA_PKEY) && !CertMatchesPrivateKey(AfipAuth.RSA_PKEY, cert))
-            {
-                await JS.InvokeVoidAsync("alert", "El certificado no corresponde a la clave privada actual. Revisá la clave/CSR.");
-                return;
-            }
 
             // 3) CN: autocompletar si está vacío o advertir si difiere
             var cnFromCert = cert.GetNameInfo(X509NameType.SimpleName, false);
@@ -453,8 +458,7 @@ protected static bool CertMatchesPrivateKey(string pemPrivateKey, X509Certificat
             }
 
             // 4) Guardar y refrescar (el backend debería setear CertValidFrom/To)
-            AfipAuth.CERT_X509 = content;
-            AfipAuth = await AfipAuthService.GuardarAsync(AfipAuth);
+            if (!await GuardarCambiosAsync(new(AfipAuth.UsuarioId, CERT_X509: content))) return;
 
             EstadoCertificadoHomologacion = "Cargado";
 
@@ -525,8 +529,7 @@ protected static bool CertMatchesPrivateKey(string pemPrivateKey, X509Certificat
         if (!PuedeRecargarClaveHomol) { await JS.InvokeVoidAsync("alert", "No se puede recargar la clave si ya hay certificado. Eliminá primero."); return; }
 
         var file = await FileUploadService.PickFileAsync(".key");
-        AfipAuth.RSA_PKEY = file.Content;
-        await AfipAuthService.GuardarAsync(AfipAuth);
+        if (!await GuardarCambiosAsync(new(AfipAuth.UsuarioId, RSA_PKEY: file.Content))) return;
         EstadoRsaHomologacion = "Generada";
     }
 
@@ -534,12 +537,7 @@ protected static bool CertMatchesPrivateKey(string pemPrivateKey, X509Certificat
     {
         if (!PuedeEliminarHomol) { return; }
 
-        AfipAuth.RSA_PKEY = string.Empty;
-        AfipAuth.CERT_X509 = string.Empty;
-        AfipAuth.TA = string.Empty;
-        AfipAuth.Sign = string.Empty;
-        AfipAuth.TokenExpiration = null;
-        await AfipAuthService.GuardarAsync(AfipAuth);
+        if (!await GuardarCambiosAsync(new(AfipAuth.UsuarioId, RSA_PKEY: "", CERT_X509: ""))) return;
         ActualizarEstados();
     }
 
@@ -605,8 +603,7 @@ protected static bool CertMatchesPrivateKey(string pemPrivateKey, X509Certificat
            UsuarioSeleccionado.RazonSocial ?? string.Empty,
            CnProduccion
        );
-        AfipAuth.RSA_PKEY_PROD = rsa;
-        await AfipAuthService.GuardarAsync(AfipAuth);
+        if (!await GuardarCambiosAsync(new(AfipAuth.UsuarioId, RSA_PKEY_PROD: rsa))) return;
         EstadoRsaProduccion = "Generada";
 
         // (Opcional) Descargar CSR para subir a AFIP
@@ -694,12 +691,6 @@ protected static bool CertMatchesPrivateKey(string pemPrivateKey, X509Certificat
             }
 
             // 2) Validar que matchee la clave privada de PRODUCCIÓN
-            if (!string.IsNullOrWhiteSpace(AfipAuth.RSA_PKEY_PROD) &&
-                !CertMatchesPrivateKey(AfipAuth.RSA_PKEY_PROD, cert))
-            {
-                await JS.InvokeVoidAsync("alert", "El certificado no corresponde a la clave privada de Producción.");
-                return;
-            }
 
             // 3) CN: autocompletar o advertir si difiere
             var cnFromCert = cert.GetNameInfo(X509NameType.SimpleName, false);
@@ -719,8 +710,7 @@ protected static bool CertMatchesPrivateKey(string pemPrivateKey, X509Certificat
             }
 
             // 4) Guardar y refrescar (backend setea CertValidFrom_PROD/CertValidTo_PROD)
-            AfipAuth.CERT_X509_PROD = content;
-            AfipAuth = await AfipAuthService.GuardarAsync(AfipAuth);
+            if (!await GuardarCambiosAsync(new(AfipAuth.UsuarioId, CERT_X509_PROD: content))) return;
 
             EstadoCertificadoProduccion = "Cargado";
 
@@ -806,12 +796,6 @@ protected static bool CertMatchesPrivateKey(string pemPrivateKey, X509Certificat
             }
 
             // 2) Validar que matchee la clave privada de PRODUCCIÓN
-            if (!string.IsNullOrWhiteSpace(AfipAuth.RSA_PKEY_PROD) &&
-                !CertMatchesPrivateKey(AfipAuth.RSA_PKEY_PROD, cert))
-            {
-                await JS.InvokeVoidAsync("alert", "El certificado no corresponde a la clave privada de Producción.");
-                return;
-            }
 
             // 3) CN: autocompletar o advertir si difiere
             var cnFromCert = cert.GetNameInfo(X509NameType.SimpleName, false);
@@ -831,8 +815,7 @@ protected static bool CertMatchesPrivateKey(string pemPrivateKey, X509Certificat
             }
 
             // 4) Guardar y refrescar (backend setea CertValidFrom_PROD/CertValidTo_PROD)
-            AfipAuth.CERT_X509_PROD = content;
-            AfipAuth = await AfipAuthService.GuardarAsync(AfipAuth);
+            if (!await GuardarCambiosAsync(new(AfipAuth.UsuarioId, CERT_X509_PROD: content))) return;
 
             EstadoCertificadoProduccion = "Cargado";
 
@@ -850,8 +833,7 @@ protected static bool CertMatchesPrivateKey(string pemPrivateKey, X509Certificat
         if (!PuedeRecargarClaveProd) { await JS.InvokeVoidAsync("alert", "No se puede recargar la clave si ya hay certificado. Eliminá primero."); return; }
 
         var file = await FileUploadService.PickFileAsync(".key");
-        AfipAuth.RSA_PKEY_PROD = file.Content;
-        await AfipAuthService.GuardarAsync(AfipAuth);
+        if (!await GuardarCambiosAsync(new(AfipAuth.UsuarioId, RSA_PKEY_PROD: file.Content))) return;
         EstadoRsaProduccion = "Generada";
     }
 
@@ -859,12 +841,7 @@ protected static bool CertMatchesPrivateKey(string pemPrivateKey, X509Certificat
     {
         if (!PuedeEliminarProd) { return; }
 
-        AfipAuth.RSA_PKEY_PROD = string.Empty;
-        AfipAuth.CERT_X509_PROD = string.Empty;
-        AfipAuth.TA_PROD = string.Empty;
-        AfipAuth.Sign_PROD = string.Empty;
-        AfipAuth.TokenExpiration_PROD = null;
-        await AfipAuthService.GuardarAsync(AfipAuth);
+        if (!await GuardarCambiosAsync(new(AfipAuth.UsuarioId, RSA_PKEY_PROD: "", CERT_X509_PROD: ""))) return;
         ActualizarEstados();
     }
 

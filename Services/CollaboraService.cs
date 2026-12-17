@@ -129,6 +129,23 @@ namespace IurixBlazor.Shared.Services
 
 
 
+        public async Task<CollaboraEscritoDto?> ImportarArchivoMovimientoAsync(
+    int archivoId)
+        {
+            using var response = await _sender.SendAsync(
+                HttpMethod.Post,
+                $"api/collabora/importar-archivo-movimiento/{archivoId}"
+            );
+
+            if (!response.IsSuccessStatusCode)
+                return null;
+
+            return await response.Content
+                .ReadFromJsonAsync<CollaboraEscritoDto>();
+        }
+
+
+
         public async Task<CollaboraEscritoDto?> GuardarComoAsync(
             int id,
             string titulo)
@@ -150,6 +167,10 @@ namespace IurixBlazor.Shared.Services
             return await response.Content
                 .ReadFromJsonAsync<CollaboraEscritoDto>();
         }
+
+
+
+
 
 
 

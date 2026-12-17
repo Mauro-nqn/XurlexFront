@@ -1,0 +1,12 @@
+.agenda-campana { position:relative; width:max-content; z-index:1040; }
+.agenda-bandeja { position:absolute; right:0; top:100%; width:min(27rem, 90vw); max-height:60vh; overflow:auto; background:#fff; color:#253b55; border:1px solid #cbd5e1; border-radius:5px; box-shadow:0 6px 20px #23344a33; padding:.65rem; }
+.agenda-bandeja article, .agenda-bandeja header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.35rem; padding:.35rem; border-bottom:1px solid #e0e5eb; }
+.agenda-bandeja article small { width:100%; }
+
+.agenda-campana-boton { position:relative; display:inline-flex; align-items:center; gap:.45rem; padding:0 .55rem; margin-right:.55rem; height:34px; border:1px solid #d7e1ec; border-radius:5px; background:#f7f9fc; color:#244e77; }
+.agenda-campana-boton:hover { background:#edf2f7; }
+.agenda-contador {  background:#b42332; color:white; border-radius:10px; font-size:12px; min-width:1.4rem; text-align:center; padding:1px 5px; }
+.agenda-bandeja article.aviso-reprogramado { border-left:3px solid #98743f; background:#fff9f0; }
+.agenda-bandeja article.aviso-cancelado, .agenda-bandeja article.aviso-completado, .agenda-bandeja article.aviso-retirado { border-left:3px solid #8491a0; background:#f4f6f8; }
+
+@media (max-width: 680px) { .agenda-campana-texto { display:none; } }

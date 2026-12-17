@@ -1,0 +1,51 @@
+@page "/gestiones-v2/{GestionId:int}/movimientos/nuevo"
+@page "/gestiones-v2/{GestionId:int}/movimientos/{MovimientoId:int}/editar"
+@attribute [Authorize(Policy = "Gestiones.Ver")]
+@attribute [Authorize(Policy = "Gestiones.Editar")]
+@layout AdminLayout
+@using IurixBlazor.Components.Movimientos
+@using IurixBlazor.Components.Ui
+@using IurixBlazor.Presentation.Gestiones
+@inject GestionService GestionService
+@inject NavigationManager Nav
+<PageTitle>@(MovimientoId.HasValue ? "Editar movimiento" : "Nuevo movimiento") | XurLex</PageTitle>
+<div class="form-page">
+    <a href="@ReturnPath">← Movimientos</a>
+    <header><h1>@(MovimientoId.HasValue ? "Editar movimiento" : "Nuevo movimiento")</h1>@if (Context != null) { <p>@GestionDisplay.Title(Context)</p>@if (Context.TipoGestion == "Judicial") { <span>Exp. @Context.ProcesoJudicial?.NumeroExpediente</span> } }</header>
+    @if (Loading) { <LoadingSkeleton Rows="5" /> }
+    else if (Error != null) { <InlineError Message="@Error" OnRetry="Load" /> }
+    else if (Context != null) { <MovimientoFormV2 @key="(GestionId, MovimientoId)" Context="Context" Id="MovimientoId" ReturnPath="@ReturnPath" /> }
+</div>
+@code {
+    [Parameter] public int GestionId { get; set; }
+    [Parameter] public int? MovimientoId { get; set; }
+    private GestionDto? Context;
+    private bool Loading = true;
+    private string? Error;
+    private int Version;
+    private string ReturnPath
+    {
+        get
+        {
+            var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(Nav.Uri).Query);
+            var values = new List<string>();
+            if (query.TryGetValue("page", out var p) && int.TryParse(p, out var page) && page > 0) values.Add($"page={page}");
+            if (query.TryGetValue("pageSize", out var s) && int.TryParse(s, out var size) && size is 25 or 50 or 100) values.Add($"pageSize={size}");
+            if (query.TryGetValue("q", out var q) && !string.IsNullOrWhiteSpace(q)) values.Add("q=" + Uri.EscapeDataString(q.ToString()));
+            return $"/gestiones-v2/{GestionId}/movimientos" + (values.Count > 0 ? "?" + string.Join("&", values) : "");
+        }
+    }
+    public override Task SetParametersAsync(ParameterView parameters)
+    {
+        MovimientoId = parameters.TryGetValue<int?>(nameof(MovimientoId), out var id) ? id : null;
+        return base.SetParametersAsync(parameters);
+    }
+    protected override Task OnParametersSetAsync() => Load();
+    private async Task Load()
+    {
+        var version = ++Version; Loading = true; Error = null; Context = null;
+        try { var item = await GestionService.ObtenerPorIdAsync(GestionId); if (version == Version) { Context = item; if (item == null) Error = "La gestión no está disponible."; } }
+        catch (Exception) { if (version == Version) Error = "No se pudo cargar la gestión. Revisá conexión y sesión."; }
+        finally { if (version == Version) Loading = false; }
+    }
+}

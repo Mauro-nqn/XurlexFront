@@ -1,4 +1,4 @@
-﻿using IurixBlazor.Services.Auth;
+using IurixBlazor.Services.Auth;
 using IurixBlazor.Shared.Dtos;
 using IurixBlazor.Shared.Services;
 using Microsoft.AspNetCore.Components;
@@ -56,11 +56,24 @@ namespace IurixBlazor.Services
 
         public async Task<RolDto?> ActualizarRolAsync(RolDto dto)
         {
-            var resp = await _http.PutAsJsonAsync($"api/roles/{dto.Id}", dto);
+            using var resp = await _http.PutAsJsonAsync($"api/roles/{dto.Id}", dto);
+            if (resp.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            {
+                const string fallback = "Para guardar este rol necesitás Roles.Editar y todos los permisos que vas a delegar.";
+                ErrorRol? problema = null;
+                if (resp.Content.Headers.ContentType?.MediaType == "application/problem+json")
+                {
+                    try { problema = await resp.Content.ReadFromJsonAsync<ErrorRol>(); }
+                    catch (JsonException) { }
+                }
+                throw new HttpRequestException(problema?.Detail ?? fallback, null, resp.StatusCode);
+            }
             if (!resp.IsSuccessStatusCode) return null;
 
             return await resp.Content.ReadFromJsonAsync<RolDto>();
         }
+
+        private sealed record ErrorRol(string? Detail);
 
         public async Task<bool> EliminarRolAsync(int id)
         {
@@ -136,7 +149,7 @@ namespace IurixBlazor.Services
 
             // Actualizar token en el servidor Blazor
             await _tokenStore.SetAsync(refresh.Token);
-            ((CustomAuthenticationStateProvider)_authStateProvider).NotifyUserAuthentication(refresh.Token);
+            await ((CustomAuthenticationStateProvider)_authStateProvider).NotifyUserAuthentication(refresh.Token);
         }
 
     }

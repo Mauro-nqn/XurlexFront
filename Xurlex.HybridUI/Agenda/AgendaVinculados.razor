@@ -1,0 +1,139 @@
+@namespace Xurlex.HybridUI.Agenda
+@using IurixBlazor.Services
+@implements IDisposable
+@inject AgendaV2Client Api
+@inject GestionesWorkspace Ventanas
+@inject GestionService Gestiones
+
+<section class="agenda-vinculados-lista" aria-label="@Encabezado">
+    <header>
+        <h2 tabindex="-1" @ref="EncabezadoRef">@Encabezado</h2>
+        <PermisoView Permiso="@Permisos.Agenda.Crear">
+            <button type="button" class="btn btn-sm btn-primary"
+                    @onclick="() => Ventanas.AgendaEvento(gestionId: GestionId, movimientoId: MovimientoId, titulo: TituloMovimiento, personaId: PersonaId)">
+                <i class="bi bi-plus-lg" aria-hidden="true"></i> @(MovimientoId.HasValue ? "Agendar" : "Nuevo evento")
+            </button>
+        </PermisoView>
+    </header>
+    @if (Cargando) { <p role="status">Cargando eventos…</p> }
+    @if (Error)
+    {
+        <p role="alert">No se pudieron cargar los eventos de Agenda.
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="Cargar">Reintentar</button>
+        </p>
+    }
+    else if (!Cargando && Items.Length == 0) { <p>Sin agendamientos.</p> }
+    @foreach (var evento in Items)
+    {
+        <article @key="evento.Id" style="@($"--estado-agenda:{evento.ColorEstado}")">
+            <div>
+                <strong>@evento.Titulo</strong>
+                <span>@evento.Cuando · @evento.TipoVisible · @evento.EstadoVisible</span>
+                <AgendaVisibilidad Evento="evento" />
+                @if (!MovimientoId.HasValue && evento.MovimientoId.HasValue)
+                { <span>Movimiento · @(evento.MovimientoTitulo ?? $"#{evento.MovimientoId}")</span> }
+                else if (GestionId.HasValue && !MovimientoId.HasValue) { <span>Vínculo directo a la gestión</span> }
+                @if (PersonaId.HasValue && evento.Expediente is not null) { <span>Gestión · @evento.Expediente</span> }
+                @if (!string.IsNullOrWhiteSpace(evento.Observaciones)) { <p>@evento.Observaciones</p> }
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                @if (!MovimientoId.HasValue && evento.MovimientoId.HasValue)
+                {
+                    <PermisoView Permiso="@Permisos.Gestiones.Ver">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => AbrirMovimiento(evento)">Abrir movimiento</button>
+                    </PermisoView>
+                }
+                <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => Ventanas.AgendaEvento(evento.Id)">Abrir evento</button>
+            </div>
+        </article>
+    }
+    @if (Total > Tamano)
+    {
+        <div class="d-flex align-items-center gap-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(Cargando || Pagina <= 1)" @onclick="() => Paginar(-1)">Anterior</button>
+            <span>Página @Pagina · @Total eventos</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(Cargando || Pagina * Tamano >= Total)" @onclick="() => Paginar(1)">Siguiente</button>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter] public int? GestionId { get; set; }
+    [Parameter] public int? PersonaId { get; set; }
+    [Parameter] public int? MovimientoId { get; set; }
+    [Parameter] public string? TituloMovimiento { get; set; }
+
+    private const int Tamano = 25;
+    private readonly CancellationTokenSource Vida = new();
+    private (int? Gestion, int? Movimiento, int? Persona) Contexto;
+    private AgendaEvento[] Items = [];
+    private int Total, Pagina = 1, Version;
+    private bool Cargando, Error;
+    private ElementReference EncabezadoRef;
+    private string Encabezado => MovimientoId.HasValue ? "Agendamientos" : PersonaId.HasValue ? "Agenda de la persona" : "Agenda de la gestión";
+
+    protected override void OnInitialized() => Api.Cambios += Refrescar;
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (Contexto == (GestionId, MovimientoId, PersonaId)) return Task.CompletedTask;
+        Contexto = (GestionId, MovimientoId, PersonaId);
+        Pagina = 1;
+        Items = [];
+        return Cargar();
+    }
+
+    public ValueTask EnfocarAsync() => EncabezadoRef.FocusAsync();
+
+    private Task Paginar(int salto) { Pagina += salto; return Cargar(); }
+
+    private void Refrescar() => _ = InvokeAsync(Cargar);
+
+    private async Task Cargar()
+    {
+        if (Vida.IsCancellationRequested) return;
+        var version = ++Version;
+        Cargando = true;
+        Error = false;
+        StateHasChanged();
+        try
+        {
+            var pagina = await Api.VinculadosAsync(Contexto.Gestion, Contexto.Movimiento, Pagina, Tamano, Vida.Token, Contexto.Persona);
+            if (version != Version) return;
+            var ultima = Math.Max(1, (pagina.Total + Tamano - 1) / Tamano);
+            if (Pagina > ultima)
+            {
+                Pagina = ultima;
+                await Cargar();
+                return;
+            }
+            Items = pagina.Items;
+            Total = pagina.Total;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+        { if (version == Version) Error = true; }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        finally
+        {
+            if (version == Version && !Vida.IsCancellationRequested)
+            {
+                Cargando = false;
+                StateHasChanged();
+            }
+        }
+    }
+
+    private async Task AbrirMovimiento(AgendaEvento evento)
+    {
+        if (evento.GestionId is not { } id || evento.MovimientoId is not { } movimiento) return;
+        try
+        {
+            var gestion = await Gestiones.ObtenerPorIdAsync(id);
+            if (gestion is not null && (gestion.ProcesoJudicial?.Id ?? gestion.ProcesoExtrajudicial?.Id) is { } proceso)
+                Ventanas.MovimientoDetalle(gestion, proceso, movimiento);
+        }
+        catch (HttpRequestException) { Error = true; }
+    }
+
+    public void Dispose() { Api.Cambios -= Refrescar; Vida.Cancel(); Vida.Dispose(); }
+}

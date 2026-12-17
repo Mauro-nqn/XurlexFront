@@ -189,7 +189,9 @@ namespace IurixBlazor.Shared.Config
 
 
         //El host donde consultamos DEXTRA y verificamos credenciales
-        public string DextraDefaultHost { get; } = "https://consultadextra.jusneuquen.gov.ar/";
+        public string DextraDefaultHost { get; } = "https://consultadextra.jusnqn.gob.ar";  
+        
+        // antes host cambio 06/12/2026 "https://consultadextra.jusneuquen.gov.ar/";
 
 
 

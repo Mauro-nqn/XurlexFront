@@ -1,0 +1,62 @@
+@namespace Xurlex.HybridUI.Economia
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Presupuestos
+@using Xurlex.HybridUI.Workspace
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@inject IJSRuntime JS
+@implements IDisposable
+
+<section class="p-3">
+    <h2 class="h5">Comprobantes simulados</h2>
+    <p>Documentos de prueba sin validez fiscal.</p><PermisoView Permiso="Facturas.Crear"><PermisoView Permiso="CuentasCorrientes.Ver"><button class="btn btn-sm btn-primary" @onclick="Nueva">Nueva factura de prueba</button></PermisoView></PermisoView>
+    @if (Error is not null) { <p class="alert alert-warning" role="alert">@Error</p> }
+    <table class="table table-sm">
+        <thead><tr><th>Comprobante</th><th>Fecha</th><th>Presupuesto</th><th class="text-end">Total</th><th>Acciones</th></tr></thead>
+        <tbody>
+        @foreach (var f in Filas)
+        {
+            <tr @key="f.Id"><th>#@f.Id</th><td>@f.Fecha.ToString("dd/MM/yyyy")</td><td>@(f.PresupuestoId > 0 ? $"#{f.PresupuestoId}" : "Directa")</td>
+                <td class="text-end">@PresupuestosV2Api.Importe(f.Total)</td>
+                <td>
+                    @if (f.PresupuestoId > 0) { <PermisoView Permiso="Presupuestos.Ver">
+                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => PresupuestosV2Route.AbrirFicha(Workspace, f.PresupuestoId)">Presupuesto</button>
+                    </PermisoView> }
+                    <button class="btn btn-sm btn-outline-primary" disabled="@Ocupado" @onclick="() => PdfAsync(f.Id)">PDF de prueba</button>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+</section>
+
+@code {
+    private readonly CancellationTokenSource Vida = new();
+    private FacturaSimuladaFila[] Filas = [];
+    private string? Error;
+    private bool Ocupado;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { Filas = await new EconomiaApi(Sender).FacturasSimuladasAsync(Vida.Token); }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException) { Error = "No se pudo consultar la simulación."; }
+    }
+
+    private void Nueva() => Workspace.Open(new("facturacion-v2", "nueva-directa", "Nueva factura de prueba", typeof(FacturaSimuladaNueva), InitialWidth: 960));
+    private async Task PdfAsync(int id)
+    {
+        if (Ocupado) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            var bytes = await new EconomiaApi(Sender).PdfSimuladoAsync(id, Vida.Token);
+            await JS.InvokeVoidAsync("downloadFromBytes", Vida.Token, Convert.ToBase64String(bytes), "application/pdf", $"SIMULADO_{id}.pdf");
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or JSException) { Error = "No se pudo descargar el PDF simulado."; }
+        finally { Ocupado = false; }
+    }
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+}

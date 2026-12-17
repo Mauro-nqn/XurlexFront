@@ -1,0 +1,19 @@
+@namespace Xurlex.HybridUI.Workspace
+
+@if (Abierta)
+{
+    <tr class="table-light">
+        <td colspan="@Columnas" class="py-1">
+            <div class="d-flex flex-wrap align-items-center justify-content-end gap-1" @onclick="Cerrar" @onclick:stopPropagation>
+                @ChildContent
+            </div>
+        </td>
+    </tr>
+}
+
+@code {
+    [Parameter] public bool Abierta { get; set; }
+    [Parameter] public int Columnas { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback Cerrar { get; set; }
+}

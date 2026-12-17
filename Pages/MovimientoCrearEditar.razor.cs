@@ -1,4 +1,4 @@
-﻿using IurixBlazor.Pages;
+using IurixBlazor.Pages;
 using IurixBlazor.Services;
 using IurixBlazor.Shared.Dtos;
 using IurixBlazor.Shared.Enums;
@@ -14,6 +14,7 @@ using System.Text;
 
 public class MovimientoCrearEditarBase : ComponentBase
 {
+    protected virtual bool UsaAgendaLegada => true;
     [Inject] protected MovimientoService MovimientoService { get; set; } = default!;
     [Inject] protected GestionService GestionService { get; set; } = default!;
     [Inject] protected EscritoService EscritoService { get; set; } = default!;
@@ -314,7 +315,7 @@ public class MovimientoCrearEditarBase : ComponentBase
 
 
             // 2) Si hay agenda vinculada, prellenar bloque 📅
-            var agenda = await AgendaService.ObtenerPorMovimientoAsync(movimiento.Id);
+            var agenda = UsaAgendaLegada ? await AgendaService.ObtenerPorMovimientoAsync(movimiento.Id) : null;
 
 
             // Traer persona desde la gestión por movimiento (endpoint que ya tenés)
@@ -788,7 +789,7 @@ public class MovimientoCrearEditarBase : ComponentBase
 
         var estado = await UsuarioService.ObtenerEstadoGoogleAsync(AgendarUsuarioGoogleId.Value);
         AgendarGoogleEmail = estado?.Email;
-        AgendarGoogleVinculado = !string.IsNullOrWhiteSpace(estado?.RefreshToken);
+        AgendarGoogleVinculado = estado?.CanRefresh == true;
         StateHasChanged();
     }
 
@@ -801,7 +802,7 @@ public class MovimientoCrearEditarBase : ComponentBase
         if (uid is null) { await JS.InvokeVoidAsync("mostrarToast", "Seleccioná un Usuario Google.", "warning"); return null; }
 
         var estado = await UsuarioService.ObtenerEstadoGoogleAsync(uid.Value);
-        if (string.IsNullOrWhiteSpace(estado?.RefreshToken))
+        if (estado?.CanRefresh != true)
         {
             await JS.InvokeVoidAsync("mostrarToast", "Ese usuario no tiene cuenta Google vinculada.", "error");
             return null;
@@ -832,7 +833,7 @@ public class MovimientoCrearEditarBase : ComponentBase
 
         var estado = await UsuarioService.ObtenerEstadoGoogleAsync(AgendarUsuarioGoogleId.Value);
         AgendarGoogleEmail = estado?.Email;
-        AgendarGoogleVinculado = !string.IsNullOrWhiteSpace(estado?.RefreshToken);
+        AgendarGoogleVinculado = estado?.CanRefresh == true;
         StateHasChanged();
     }
 
@@ -1443,7 +1444,7 @@ public class MovimientoCrearEditarBase : ComponentBase
                 .ToList();
 
             // 4) Detectar cambios relevantes para Google
-            var hayCambiosAfectanGoogle = CambiosQueAfectanGoogleMov();
+            var hayCambiosAfectanGoogle = UsaAgendaLegada && CambiosQueAfectanGoogleMov();
 
             // 5) Guardar movimiento (primero SIEMPRE)
             //if (EsEdicion && Id.HasValue)
@@ -1491,7 +1492,7 @@ public class MovimientoCrearEditarBase : ComponentBase
             // 6) Crear/actualizar Agenda SOLO UNA VEZ (después de tener MovimientoId)
             try
             {
-                await CrearAgendaSiCorrespondeAsync(MovimientoId!.Value, hayCambiosAfectanGoogle);
+                if (UsaAgendaLegada) await CrearAgendaSiCorrespondeAsync(MovimientoId!.Value, hayCambiosAfectanGoogle);
             }
             catch (Exception ex)
             {

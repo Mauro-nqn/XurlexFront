@@ -1,0 +1,17 @@
+.persona-record { color: #293e55; padding: .75rem .9rem; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; border-bottom: 1px solid #d9e1ea; padding-bottom: .5rem; }
+h2 { font-size: 1.18rem; margin: 0; font-weight: 650; overflow-wrap: anywhere; }
+.record-type { font-size: .72rem; color: #64758a; }
+.record-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+button:focus-visible { outline: 2px solid #0b5ed7; outline-offset: 2px; }
+section { padding: .5rem 0 .6rem; }
+section + section { border-top: 1px solid #e1e8ef; }
+h3 { font-size: .8rem; font-weight: 650; margin: 0 0 .4rem; }
+dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr)); gap: .45rem .7rem; margin: 0; }
+dl div { min-width: 0; overflow-wrap: anywhere; }
+dt { font-size: .72rem; font-weight: 650; color: #4f657e; }
+dd { margin: 0; font-size: .84rem; white-space: pre-wrap; }
+
+.persona-tabs { display:flex; gap:.25rem; padding:.35rem .65rem 0; border-bottom:1px solid #d7e1ec; background:#f7f9fc; }
+.persona-tabs button { border:1px solid transparent; border-radius:4px 4px 0 0; color:#304c68; background:transparent; padding:.38rem .65rem; }
+.persona-tabs button.active { border-color:#d7e1ec; border-bottom-color:white; background:white; font-weight:600; }

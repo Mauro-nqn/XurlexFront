@@ -1,0 +1,61 @@
+@namespace IurixBlazor.Components.Movimientos
+@using IurixBlazor.Services
+@inject MovimientoContextoV2Service Api
+@inject GestionesWorkspace Ventanas
+@inject IJSRuntime JS
+
+<div class="escrito-asociado">
+    <strong>@Titulo</strong>
+    @if (Documento is not null)
+    {
+        <small>@Documento.Nombre · @Documento.Formato.ToUpperInvariant()</small>
+    }
+    <div class="d-flex flex-wrap gap-2">
+        @if (Documento?.Formato is "rtf" or "docx")
+        {
+            <button type="button" class="btn btn-sm btn-outline-primary" @onclick="Ver">Ver escrito</button>
+            <PermisoView Permiso="@Permisos.Gestiones.Editar">
+                <button type="button" class="btn btn-sm btn-outline-primary" @onclick="Editar">Editar escrito</button>
+            </PermisoView>
+            <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Descargando" @onclick="Descargar">Descargar</button>
+        }
+        @if (OnQuitar.HasDelegate)
+        {
+            <PermisoView Permiso="@Permisos.Gestiones.Editar">
+                <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => OnQuitar.InvokeAsync(EscritoId)">Quitar escrito</button>
+            </PermisoView>
+        }
+    </div>
+    @if (Error is not null) { <small role="alert">@Error</small> }
+</div>
+
+@code {
+    [Parameter] public int MovimientoId { get; set; }
+    [Parameter] public int EscritoId { get; set; }
+    [Parameter] public MovimientoContextoV2Service.EscritoVinculadoDto? Documento { get; set; }
+    [Parameter] public EventCallback<int> OnQuitar { get; set; }
+    private string Titulo => Documento?.Titulo ?? $"Escrito asociado #{EscritoId}";
+    private bool Descargando;
+    private string? Error;
+
+    private void Ver() => Ventanas.AbrirCollabora("escritos", EscritoId, Titulo, editar: false);
+    private void Editar() => Ventanas.AbrirCollabora("escritos", EscritoId, Titulo);
+
+    private async Task Descargar()
+    {
+        if (Descargando || Documento is not { } escrito) return;
+        Descargando = true;
+        Error = null;
+        try
+        {
+            var bytes = await Api.DescargarEscritoAsync(MovimientoId, escrito.Id, CancellationToken.None);
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./_content/Xurlex.HybridUI/js/movement-files.js");
+            await module.InvokeVoidAsync("download", bytes, escrito.Nombre);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JSException or OperationCanceledException)
+        {
+            Error = "No se pudo descargar el escrito. Comprobá que siga vinculado a este movimiento.";
+        }
+        finally { Descargando = false; }
+    }
+}

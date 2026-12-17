@@ -1,0 +1,446 @@
+@namespace Xurlex.HybridUI.Economia
+@using IurixBlazor.Services.Http
+@using Xurlex.HybridUI.Workspace
+@using Xurlex.HybridUI.Presupuestos
+@inject IApiRequestSender Sender
+@inject WorkspaceWindowService Workspace
+@inject Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider Autenticacion
+@implements IDisposable
+
+<section class="recibo-nuevo p-2 d-flex flex-column h-100 gap-1">
+    <header class="flex-shrink-0"><small>@(DestinoPresupuesto is { } p ? $"Cobro a cuenta del presupuesto #{p}" : "Recibo de cobranza")</small></header>
+    @if (Error is not null) { <p class="alert alert-warning small mb-0 p-1" role="alert">@Error</p> }
+    @if (Confirmado is { } id)
+    { <p class="alert alert-success small mb-0 p-1" role="status">Recibo #@id confirmado. @(DestinoPresupuesto.HasValue ? "Se registró la aplicación al presupuesto y, si corresponde, el crédito general." : "El crédito queda disponible en la cuenta del cliente.")</p> }
+    else if (Opciones is { } opciones)
+    {
+        @if (opciones.Medios.Length == 0)
+        { <p class="alert alert-warning small mb-0 p-1">No hay medios de pago activos en el catálogo.</p> }
+        <fieldset class="recibo-centro d-flex flex-column gap-1" disabled="@(Ocupado || EnRevision)">
+            <SelectorClienteEconomico Cliente="Cliente" Seleccionado="Seleccionar" PuedeBuscar="@(ClienteInicial is null)" BuscarClientes="Api.BuscarAsync" />
+            @if (SaldoCliente is { } deuda)
+            { <small>@EconomiaApi.SaldoVisible(deuda)</small> }
+            <div class="d-flex flex-wrap gap-2">
+                <label>Fecha <input class="form-control form-control-sm" type="date" readonly="@(DestinoPresupuesto.HasValue)" @bind="Fecha" /></label>
+                <label class="flex-grow-1">Concepto <input class="form-control form-control-sm" maxlength="200" @bind="Concepto" /></label>
+            </div>
+            @if (Medios.Count == 1)
+            {
+                <div class="d-flex flex-wrap gap-2 align-items-end">
+                    <label>Medio <select class="form-select form-select-sm" @bind="Medios[0].MedioPagoId">
+                        <option value="0">Elegir medio</option>
+                        @foreach (var f in opciones.Medios) { <option value="@f.Id">@f.Nombre</option> }
+                    </select></label>
+                    <label>Importe <input class="form-control form-control-sm" type="number" step="0.01" @bind="Medios[0].Importe" /></label>
+                    <label class="flex-grow-1">Referencia <input class="form-control form-control-sm" maxlength="200" @bind="Medios[0].Referencia" /></label>
+                    <button class="btn btn-sm btn-outline-danger" disabled="@(Medios.Count == 1)" @onclick="() => Medios.Remove(Medios[0])">Quitar</button>
+                </div>
+            }
+            else
+            {
+                <div class="recibo-medios d-flex flex-column gap-1">
+                    <div class="recibo-medios-head d-flex flex-wrap gap-2 align-items-end" aria-hidden="true">
+                        <small class="text-body-secondary recibo-medios-medio">Medio</small>
+                        <small class="text-body-secondary recibo-medios-importe">Importe</small>
+                        <small class="text-body-secondary recibo-medios-referencia">Referencia</small>
+                    </div>
+                    @foreach (var m in Medios)
+                    {
+                        <div @key="m" class="d-flex flex-wrap gap-2 align-items-end">
+                            <select class="form-select form-select-sm recibo-medios-medio" aria-label="Medio de pago" @bind="m.MedioPagoId">
+                                <option value="0">Elegir medio</option>
+                                @foreach (var f in opciones.Medios) { <option value="@f.Id">@f.Nombre</option> }
+                            </select>
+                            <input class="form-control form-control-sm recibo-medios-importe" aria-label="Importe" type="number" step="0.01" @bind="m.Importe" />
+                            <input class="form-control form-control-sm recibo-medios-referencia" aria-label="Referencia" maxlength="200" @bind="m.Referencia" />
+                            <button class="btn btn-sm btn-outline-danger" disabled="@(Medios.Count == 1)" @onclick="() => Medios.Remove(m)">Quitar</button>
+                        </div>
+                    }
+                </div>
+            }
+            <button class="btn btn-sm btn-outline-secondary align-self-start" disabled="@(Medios.Count == 20)" @onclick="() => Medios.Add(new())">Agregar entrega</button>
+            <fieldset class="rounded border p-1">
+                <legend class="float-none w-auto px-1 fs-6">Destino del cobro</legend>
+                    <div class="d-flex flex-wrap gap-3 mb-1">
+                        <label><input type="radio" name="@($"destino-{Clave}")" checked='@(Destino == "general")' @onchange='() => CambiarDestino("general")' /> Anticipo general del cliente</label>
+                        <PermisoView Permiso="Presupuestos.Ver">
+                            <label><input type="radio" name="@($"destino-{Clave}")" checked='@(Destino == "presupuesto")' @onchange='() => CambiarDestino("presupuesto")' /> Anticipo vinculado a presupuesto</label>
+                        </PermisoView>
+                        <PermisoView Permiso="CuentasCorrientes.Editar"><PermisoView Permiso="CuentasCorrientes.Ver">
+                            <label><input type="radio" name="@($"destino-{Clave}")" checked='@(Destino == "comprobante")' @onchange='() => CambiarDestino("comprobante")' /> Imputar a comprobantes emitidos</label>
+                        </PermisoView></PermisoView>
+                    </div>
+                @if (Destino == "general")
+                { <small>Crédito libre generado @PresupuestosV2Api.Importe(Total)</small> }
+                @if (Destino == "presupuesto" && Cliente is not null)
+                {
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => CargarPresupuestos(1)">Elegir presupuesto</button>
+                @if (Presupuestos is { } seleccion)
+                {
+                    @foreach (var presupuesto in seleccion.Items)
+                    {
+                        <button type="button" class="btn btn-sm btn-outline-primary text-start" @onclick="() => VincularPresupuesto(presupuesto.Id)">#@presupuesto.Id · @presupuesto.Nombre · @PresupuestosV2Api.Importe(presupuesto.Pendiente)</button>
+                    }
+                    @if (seleccion.Items.Length == 0) { <small>Esta página no tiene presupuestos con saldo contractual elegible.</small> }
+                    <div>
+                        <button type="button" class="btn btn-sm btn-link" disabled="@(PaginaPresupuestos <= 1)" @onclick="() => CargarPresupuestos(PaginaPresupuestos - 1)">Anterior</button>
+                        <button type="button" class="btn btn-sm btn-link" disabled="@(!seleccion.HayMas)" @onclick="() => CargarPresupuestos(PaginaPresupuestos + 1)">Siguiente</button>
+                    </div>
+                }
+                }
+            </fieldset>
+    @if (Destino == "presupuesto" && SaldoComercial is { } saldo)
+    {
+        <div class="border rounded p-1 small flex-shrink-0" aria-label="Presupuesto del cobro">
+            <strong>Presupuesto #@DestinoPresupuesto · @saldo.Nombre · Aprobado</strong>
+            <div>Contrato actualizado @PresupuestosV2Api.Importe(saldo.TotalActualizado) · @saldo.Variable</div>
+            <div>Anticipos anteriores @PresupuestosV2Api.Importe(saldo.Cobrado) · Pendiente antes @PresupuestosV2Api.Importe(saldo.Pendiente)</div>
+            <div>Anticipo nuevo @PresupuestosV2Api.Importe(Reservado) · Pendiente después @PresupuestosV2Api.Importe(saldo.Pendiente - Reservado)
+                · Crédito libre @PresupuestosV2Api.Importe(CreditoLibre)</div>
+            <small>El anticipo queda reservado para aplicarlo al facturar.</small>
+        </div>
+    }
+            @if (Destino == "presupuesto" && SaldoComercial is { } contrato)
+            {
+                <label><input type="checkbox" @bind="AplicacionManual" /> Aplicar importes manualmente por concepto</label>
+                @if (AplicacionManual)
+                {
+                    @foreach (var c in contrato.Conceptos.Where(c => c.Saldo > 0))
+                    {
+                        <label @key="c.Id">@c.Descripcion · Disponible @PresupuestosV2Api.Importe(c.Saldo)
+                            <input type="number" min="0" max="@c.Saldo" step="0.01" class="form-control form-control-sm"
+                                @bind="Importes[c.Id]" />
+                        </label>
+                    }
+                }
+            }
+        </fieldset>            @if (Destino == "comprobante" && Cliente is not null)
+            {
+                <fieldset class="recibo-imputaciones d-flex flex-column gap-1" disabled="@(Ocupado || EnRevision)">
+                    @foreach (var detalle in Excluidos)
+                    { <small class="text-warning-emphasis">@detalle</small> }
+                <PermisoView Permiso="CuentasCorrientes.Ver"><PermisoView Permiso="CuentasCorrientes.Editar">
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-sm btn-outline-secondary" @onclick="ConsultarComprobantesAsync">Consultar comprobantes pendientes</button>
+                        @if (Cargos.Length > 0)
+                        {
+                            <button class="btn btn-sm btn-outline-secondary" @onclick="ImputarMasAntiguos">Imputar a los más antiguos</button>
+                            <button class="btn btn-sm btn-link" @onclick="LimpiarImputacion">Limpiar selección</button>
+                        }
+                    </div>
+                    @if (Cargos.Length > 0)
+                    {
+                        <TablaCargosImputables Cargos="Cargos">
+                            <CeldaImporte Context="cargo">
+                                <div class="d-flex align-items-center gap-1">
+                                    <input type="checkbox" aria-label="Seleccionar comprobante @cargo.Comprobante"
+                                           checked="@(ImportesCargo.GetValueOrDefault(cargo.Id) > 0)" @onchange="e => MarcarCargo(cargo,e.Value is true)" />
+                                    <input type="number" min="0" step="0.01" max="@cargo.Saldo" class="form-control form-control-sm"
+                                           aria-label="Importe a imputar al comprobante" @bind="ImportesCargo[cargo.Id]" />
+                                </div>
+                            </CeldaImporte>
+                        </TablaCargosImputables>
+                        <small>Imputado @PresupuestosV2Api.Importe(ImportesCargo.Values.Sum()) · Disponible @PresupuestosV2Api.Importe(Total - ImportesCargo.Values.Sum())</small>
+                    }
+                </PermisoView></PermisoView>
+                </fieldset>
+            }
+
+        <div class="recibo-observaciones flex-shrink-0">
+            <label class="d-block">Observaciones <textarea class="form-control form-control-sm w-100" rows="2" maxlength="1000" disabled="@(Ocupado || EnRevision)" @bind="Observaciones"></textarea></label>
+        </div>
+    <div class="recibo-pie">
+        <div class="border-top pt-1 d-flex flex-wrap gap-2 flex-shrink-0"><strong>Importe recibido @PresupuestosV2Api.Importe(Total)</strong>
+            <span>Imputado a comprobantes @PresupuestosV2Api.Importe(Imputado)</span>
+            <span>Anticipo a presupuesto @PresupuestosV2Api.Importe(Reservado)</span>
+            <span>Disponible @PresupuestosV2Api.Importe(CreditoLibre)</span>
+            @if (SaldoCliente is decimal saldoAntes) { <span>@EconomiaApi.SaldoVisible(saldoAntes - Total) después del cobro</span> }
+        </div>
+        <div class="d-flex gap-2 flex-shrink-0">
+            @if (Ventana is not null) { <button class="btn btn-sm btn-outline-secondary" disabled="@Ocupado" @onclick="CancelarAsync">Cancelar</button> }
+            <button class="btn btn-sm btn-primary" disabled="@(Ocupado || opciones.Medios.Length == 0 || Medios.Any(m => m.MedioPagoId <= 0 || m.Importe <= 0) || Cliente is null || !DestinoValido || Total <= 0)" @onclick="ConfirmarAsync">
+                @(EnRevision ? "Reintentar la misma confirmación" : "Confirmar recibo")
+            </button>
+        </div>
+    </div>
+    }
+</section>
+
+@code {
+    [Parameter] public Func<Task>? Recargar { get; set; }
+    [Parameter] public int? FacturaIdInicial { get; set; }
+    [Parameter] public int? PresupuestoId { get; set; }
+    private int? DestinoPresupuesto;
+    [Parameter] public ClientePresupuesto? ClienteInicial { get; set; }
+    [CascadingParameter] private WorkspaceWindowState? Ventana { get; set; }
+    private readonly CancellationTokenSource Vida = new();
+    private readonly Guid Clave = Guid.NewGuid();
+    private readonly List<Entrega> Medios = [new()];
+    private EconomiaApi Api => new(Sender);
+    private OpcionesRecibo? Opciones;
+    private decimal? SaldoCliente;
+    private ClientePresupuesto? Cliente;
+    private DateOnly Fecha = DateOnly.FromDateTime(IurixBlazor.Shared.Helpers.HoraHelper.FromUtcToArUnspecified(DateTime.UtcNow));
+    private string? Concepto;
+    private CargoReciboPendiente[] Cargos = [];
+    private string[] Excluidos = [];
+    private readonly Dictionary<int, decimal> ImportesCargo = new();
+    private int? Confirmado;
+    private string? Observaciones, Error, RevisionComercial;
+    private ResumenComercial? SaldoComercial;
+    private PartidaCobroComercial[]? Partidas;
+    private bool AplicacionManual;
+    private readonly Dictionary<int, decimal> Importes = new();
+    private bool Ocupado, EnRevision;
+    private string Destino = "general";
+    private decimal Imputado => Destino == "comprobante" ? ImportesCargo.Values.Sum() : 0;
+    private decimal Reservado => Destino == "presupuesto" && SaldoComercial is { } saldo
+        ? AplicacionManual ? Importes.Values.Sum() : Math.Min(Total, saldo.Pendiente) : 0;
+    private decimal CreditoLibre => Total - Reservado - Imputado;
+    private bool DestinoValido => Destino switch
+    {
+        "presupuesto" => SaldoComercial is { } saldo && Reservado > 0 && Reservado <= Total &&
+            (!AplicacionManual || saldo.Conceptos.All(c => Importes.GetValueOrDefault(c.Id) >= 0m && Importes.GetValueOrDefault(c.Id) <= c.Saldo)),
+        "comprobante" => Imputado > 0 && Imputado <= Total && Cargos.All(c => ImportesCargo.GetValueOrDefault(c.Id) >= 0 &&
+            ImportesCargo.GetValueOrDefault(c.Id) <= c.Saldo),
+        _ => true
+    };
+    private async Task CambiarDestino(string destino)
+    {
+        if (Ocupado || EnRevision || Destino == destino) return;
+        QuitarPresupuesto();
+        Cargos = [];
+        ImportesCargo.Clear();
+        Destino = destino;
+        if (destino == "presupuesto" && PresupuestoId is int id) await VincularPresupuesto(id);
+        else if (destino == "presupuesto" && Cliente is not null) await CargarPresupuestos(1);
+        else if (destino == "comprobante" && Cliente is not null) await ConsultarComprobantesAsync();
+    }
+    private decimal Total => Medios.Sum(m => m.Importe);
+
+    protected override async Task OnInitializedAsync()
+    {
+        Cliente = ClienteInicial;
+        DestinoPresupuesto = PresupuestoId;
+        Destino = PresupuestoId.HasValue ? "presupuesto" : FacturaIdInicial.HasValue ? "comprobante" : "general";
+        if (Ventana is not null)
+        {
+            Ventana.CloseGuard.Busy = () => Ocupado;
+            Ventana.CloseGuard.HasChanges = () => Confirmado is null && (EnRevision || Cliente != ClienteInicial || DestinoPresupuesto != PresupuestoId ||
+                Medios.Any(m => m.Importe != 0 || m.MedioPagoId > 0 || !string.IsNullOrWhiteSpace(m.Referencia)) ||
+                !string.IsNullOrWhiteSpace(Concepto) || !string.IsNullOrWhiteSpace(Observaciones));
+        }
+        try
+        {
+            Opciones = await Api.OpcionesAsync(Vida.Token);
+            FechaLocal = Fecha;
+            if (Cliente is { } cliente) await CargarSaldoAsync(cliente);
+            if (FacturaIdInicial.HasValue) await ConsultarComprobantesAsync();
+            if (DestinoPresupuesto is { } id)
+            {
+                var consulta = await new PresupuestosV2Api(Sender).SaldoComercialAsync(id, Vida.Token);
+                SaldoComercial = consulta.Datos;
+                Error = consulta.Error;
+                if (SaldoComercial is not null)
+                    foreach (var c in SaldoComercial.Conceptos) Importes.Add(c.Id, 0m);
+            }
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException) { Error = "No se pudieron cargar los medios y cajas."; }
+    }
+    private async Task Seleccionar(ClientePresupuesto cliente)
+    {
+        if (PresupuestoId.HasValue) return;
+        Cliente = cliente;
+        QuitarPresupuesto();
+        Cargos = [];
+        ImportesCargo.Clear();
+        await CargarSaldoAsync(cliente);
+        if (Destino == "presupuesto") await CargarPresupuestos(1);
+        if (Destino == "comprobante") await ConsultarComprobantesAsync();
+    }
+
+    private DateOnly FechaLocal;
+    private PaginaAnticipos? Presupuestos;
+    private int PaginaPresupuestos;
+    private async Task CargarPresupuestos(int pagina)
+    {
+        if (Cliente is not { } cliente || Ocupado) return;
+        Ocupado = true;
+        try { Presupuestos = await Api.PresupuestosParaAnticipoAsync(cliente.Id, pagina, Vida.Token); PaginaPresupuestos = pagina; }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { Error = "No se pudieron consultar los presupuestos elegibles."; }
+        finally { Ocupado = false; }
+    }
+
+    private void QuitarPresupuesto()
+    {
+        DestinoPresupuesto = null;
+        SaldoComercial = null;
+        Presupuestos = null;
+        Importes.Clear();
+    }
+
+    private async Task VincularPresupuesto(int id)
+    {
+        if (Ocupado) return;
+        Ocupado = true;
+        try
+        {
+            var consulta = await new PresupuestosV2Api(Sender).SaldoComercialAsync(id, Vida.Token);
+            if (consulta.Datos is not { Pendiente: > 0 } saldo) { Error = consulta.Error ?? "El saldo cambió."; return; }
+            DestinoPresupuesto = id;
+            SaldoComercial = saldo;
+            Importes.Clear();
+            foreach (var c in saldo.Conceptos) Importes[c.Id] = 0;
+            Fecha = FechaLocal;
+            Cargos = [];
+            ImportesCargo.Clear();
+            Presupuestos = null;
+            Error = null;
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        { Error = "No se pudo consultar el saldo contractual."; }
+        finally { Ocupado = false; }
+    }
+
+    private async Task CargarSaldoAsync(ClientePresupuesto cliente)
+    {
+        SaldoCliente = null;
+        if (!(await Autenticacion.GetAuthenticationStateAsync()).User.HasClaim("Permiso", "CuentasCorrientes.Ver")) return;
+        try
+        {
+            var cuenta = await Api.CuentaAsync(cliente.Id, 1, null, null, Vida.Token);
+            if (Cliente?.Id == cliente.Id) SaldoCliente = cuenta.Saldo;
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException)
+        { if (Cliente?.Id == cliente.Id) Error = "No se pudo consultar el saldo. Consulta la cuenta antes de imputar."; }
+    }
+
+    private async Task ConsultarComprobantesAsync()
+    {
+        if (Cliente is not { } cliente || Ocupado) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            Cargos = await Api.ComprobantesAsync(cliente.Id, Vida.Token);
+            if (FacturaIdInicial is int factura) Cargos = Cargos.Where(c => c.FacturaId == factura).ToArray();
+            Excluidos = Cargos.Length == 0 ? await Api.ComprobantesExcluidosAsync(cliente.Id,Vida.Token) : [];
+            if (Cargos.Length == 0 && Excluidos.Length == 0) Excluidos = ["Sin comprobantes elegibles con saldo pendiente."];
+            ImportesCargo.Clear();
+            foreach (var cargo in Cargos) ImportesCargo[cargo.Id] = 0m;
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (Exception e) when (e is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException)
+        { Error = "No se pudieron consultar los comprobantes."; }
+        finally { Ocupado = false; }
+    }
+
+    private void MarcarCargo(CargoReciboPendiente cargo, bool marcado)
+    {
+        if (!marcado) { ImportesCargo[cargo.Id] = 0; return; }
+        var disponible = Math.Max(0,Total - Imputado + ImportesCargo.GetValueOrDefault(cargo.Id));
+        ImportesCargo[cargo.Id] = Math.Min(cargo.Saldo, disponible);
+    }
+
+    private void LimpiarImputacion()
+    {
+        foreach (var cargo in Cargos) ImportesCargo[cargo.Id] = 0;
+    }
+
+    private decimal? TotalAnterior;
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (TotalAnterior is null) { TotalAnterior = Total; return; }
+        if (TotalAnterior == Total) return;
+        TotalAnterior = Total;
+        if (Ocupado) return;
+        LimpiarImputacion();
+        if (Importes.Any(p => p.Value != 0))
+        {
+            foreach (var clave in Importes.Keys.ToArray()) Importes[clave] = 0;
+        }
+        StateHasChanged();
+    }
+
+    private void ImputarMasAntiguos()
+    {
+        var restante = Math.Max(0, Total - Imputado);
+        foreach (var cargo in Cargos.OrderBy(c => c.Fecha).ThenBy(c => c.Id))
+        {
+            if (ImportesCargo.GetValueOrDefault(cargo.Id) > 0) continue;
+            var importe = Math.Min(restante, cargo.Saldo);
+            ImportesCargo[cargo.Id] = importe;
+            restante -= importe;
+        }
+    }
+    private async Task ConfirmarAsync()
+    {
+        if (Ocupado || Cliente is null || !EnRevision && !DestinoValido) return;
+        Ocupado = true;
+        Error = null;
+        try
+        {
+            if (!EnRevision)
+            {
+                var mensaje = $"Registrar {PresupuestosV2Api.Importe(Total)}. Imputación inicial {PresupuestosV2Api.Importe(ImportesCargo.Values.Sum())}.";
+                if (DestinoPresupuesto is { } id)
+                {
+                    Partidas = AplicacionManual ? Importes.Where(c => c.Value != 0)
+                        .Select(c => new PartidaCobroComercial(c.Key, c.Value)).ToArray() : null;
+                    var previa = await new PresupuestosV2Api(Sender).PreviaCobroAsync(id, Total, Partidas, Vida.Token);
+                    RevisionComercial = previa.Revision;
+                    var conceptos = SaldoComercial!.Conceptos.ToDictionary(c => c.Id);
+                    mensaje += " Aplicación comercial: " + string.Join(" · ", previa.Asignaciones.Select(p =>
+                        $"{conceptos[p.ConceptoId].Descripcion}: {PresupuestosV2Api.Importe(p.Importe)}"));
+                    if (previa.Excedente > 0) mensaje += $" · Crédito general {PresupuestosV2Api.Importe(previa.Excedente)}";
+                }
+                var remanenteLibre = Destino == "comprobante" && CreditoLibre > 0;
+                if (remanenteLibre) mensaje += $" Quedarán {PresupuestosV2Api.Importe(CreditoLibre)} disponibles sin imputar.";
+                if (!await Workspace.ConfirmAsync(remanenteLibre ? "Confirmar recibo con remanente" : "Confirmar recibo",
+                    mensaje, remanenteLibre ? "Confirmar y dejar disponible" : "Confirmar",
+                    origin: Ventana, destructive: false)) return;
+            }
+            Confirmado = await Api.ConfirmarAsync(new { Clave, PersonaId = Cliente.Id, Fecha, ConceptoCajaId = 0, Concepto, Observaciones, Medios, PresupuestoId = DestinoPresupuesto, Partidas, RevisionComercial, Aplicaciones = ImportesCargo.Where(p => p.Value != 0).Select(p => new { MovimientoCargoId = p.Key, Importe = p.Value }).ToArray() }, Vida.Token);
+            Workspace.PublicarCambioEconomico();
+            if (Confirmado is int recibo && Ventana is not null)
+            {
+                RecibosV2Route.Ver(Workspace, recibo);
+                Workspace.Remove(Ventana);
+            }
+            if (Recargar is not null) await Recargar();
+        }
+        catch (OperationCanceledException) when (Vida.IsCancellationRequested) { }
+        catch (ValidacionPresupuestoException e) { Error = e.Message; }
+        catch (InvalidOperationException e) { Error = e.Message; }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            EnRevision = true;
+            Error = "No se pudo verificar el resultado. Reintentá la misma confirmación.";
+        }
+        finally { Ocupado = false; }
+    }
+
+    private async Task CancelarAsync()
+    {
+        if (Ventana is not { } ventana || Ocupado) return;
+        if (ventana.CloseGuard.HasChanges?.Invoke() == true &&
+            !await Workspace.ConfirmAsync("Cerrar recibo", "Se descartarán los cambios del formulario.",
+                "Descartar", origin: ventana)) return;
+        Workspace.Remove(ventana);
+    }
+
+    public void Dispose() { Vida.Cancel(); Vida.Dispose(); }
+    private sealed class Entrega
+    {
+        public int CajaId => 0;
+        public string? Referencia { get; set; }
+        public int MedioPagoId { get; set; }
+        public decimal Importe { get; set; }
+    }
+}
