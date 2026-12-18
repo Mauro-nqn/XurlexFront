@@ -491,3 +491,7 @@ Properties/launchSettings.json
 * -BACKUP*
 wwwroot/css/bootstrap_backup/
 wwwroot/editor/editor_backup.js
+
+## Xurlex: INI de parametros generales versionados (sin secretos)
+!Config/config.ini
+!Config/config.azure.ini
